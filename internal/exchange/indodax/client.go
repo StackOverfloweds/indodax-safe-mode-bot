@@ -163,6 +163,22 @@ func (c *Client) allTickers(ctx context.Context) (map[string]json.RawMessage, er
 	return c.ticks, c.tickErr
 }
 
+// Prices mengembalikan harga jual setiap koin dalam IDR, dari jawaban yang sama dengan Ticker.
+func (c *Client) Prices(ctx context.Context) (map[string]float64, error) {
+	all, err := c.allTickers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]float64{}
+	for pair, raw := range all {
+		var r struct{ Buy number }
+		if name, ok := strings.CutSuffix(pair, "_idr"); ok && json.Unmarshal(raw, &r) == nil && r.Buy > 0 {
+			out[name] = float64(r.Buy)
+		}
+	}
+	return out, nil
+}
+
 func (c *Client) Ticker(ctx context.Context, pair string) (exchange.Ticker, error) {
 	all, err := c.allTickers(ctx)
 	if err != nil {

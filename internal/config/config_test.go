@@ -72,3 +72,17 @@ func TestDotenvErrorHidesContent(t *testing.T) {
 		t.Errorf("err=%v", err)
 	}
 }
+
+func TestDLSettings(t *testing.T) {
+	for _, tc := range []struct {
+		url, sizing string
+		ok          bool
+	}{{"", "", true}, {"http://127.0.0.1:8000", "true", true}, {"127.0.0.1:8000", "", false}, {"", "true", false}} {
+		_, err := FromEnv(func(k string) string {
+			return map[string]string{"DL_URL": tc.url, "DL_SIZING": tc.sizing}[k]
+		})
+		if (err == nil) != tc.ok {
+			t.Errorf("DL_URL=%q DL_SIZING=%q: %v", tc.url, tc.sizing, err)
+		}
+	}
+}

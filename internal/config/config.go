@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/url"
 	"os"
 	"regexp"
 	"strconv"
@@ -49,6 +50,9 @@ type Config struct {
 	SellCooldown   time.Duration
 	EntryTTL       time.Duration
 	PaperBalance   float64
+
+	DLURL    string // layanan prediksi, kosong = nonaktif
+	DLSizing bool   // prediksi boleh mengecilkan posisi
 
 	APIAddr     string
 	APIToken    string
@@ -128,6 +132,9 @@ func FromEnv(getenv func(string) string) (*Config, error) {
 		EntryTTL:       r.seconds("ENTRY_TTL_SECONDS", 900),
 		PaperBalance:   r.float("PAPER_BALANCE_IDR", 1000000),
 
+		DLURL:    r.str("DL_URL", ""),
+		DLSizing: r.boolean("DL_SIZING", false),
+
 		APIAddr:     r.str("API_ADDR", "127.0.0.1:8080"),
 		APIToken:    r.str("API_TOKEN", ""),
 		CORSOrigins: r.list("CORS_ORIGINS", "http://localhost:5173"),
@@ -200,6 +207,12 @@ func (r *reader) check(c *Config) {
 	}
 	if c.Modal < 0 || c.MinModal <= 0 || c.PaperBalance <= 0 {
 		r.fail("MODAL_IDR tidak boleh negatif; MIN_MODAL dan PAPER_BALANCE_IDR harus lebih dari 0")
+	}
+	if u, err := url.Parse(c.DLURL); c.DLURL != "" && (err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "") {
+		r.fail("DL_URL harus berupa alamat http, misalnya http://127.0.0.1:8000")
+	}
+	if c.DLSizing && c.DLURL == "" {
+		r.fail("DL_SIZING=true membutuhkan DL_URL")
 	}
 	if c.APIToken != "" && len(c.APIToken) < minTokenLength {
 		r.fail("API_TOKEN minimal %d karakter (contoh: openssl rand -hex 32)", minTokenLength)

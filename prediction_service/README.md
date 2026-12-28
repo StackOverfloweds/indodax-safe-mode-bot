@@ -1,116 +1,55 @@
-> **Belum terhubung ke bot.** Dokumen ini menjelaskan rancangan lama, dan modelnya dilatih dengan data acak.
-> Kelanjutannya ada di issue #12.
+# Layanan prediksi
 
-# 🧠 Bot Trading Safe-Mode dengan Deep Learning (DL) Cut Loss
+Model GRU + Conv1D (rata-rata tiga model) yang membaca 60 candle 4 jam terakhir dan memperkirakan:
 
-Aplikasi ini adalah bot trading kripto Go yang diperkuat dengan layanan prediksi Deep Learning (DL) Python/TensorFlow. Layanan DL berfungsi sebagai sistem peringatan dini (Cut Loss) berbasis probabilitas risiko.
+| Keluaran | Arti | Dipakai bot |
+|---|---|---|
+| `vol_change` | Volatilitas 7 hari ke depan dibanding sekarang | Ditampilkan; mengecilkan posisi bila `DL_SIZING=true` |
+| `prob_up` | Peluang harga naik dalam 7 hari | Hanya ditampilkan |
 
-## ⚙️ Arsitektur Sistem
+Prediksi tidak pernah memicu beli atau jual, dan tidak pernah memengaruhi stop loss.
 
-Sistem ini terbagi menjadi dua komponen utama yang berjalan secara independen dan berkomunikasi melalui HTTP:
+## Hasil
 
-1. **Bot Go (Safe-Mode Core):**
+Dilatih sampai 2022. *Skill* adalah pengurangan galat dibanding tebakan sederhana (0 = tidak lebih baik).
 
-   * Mengambil data pasar secara *real-time* (polling).
+| Data | Skill volatilitas | AUC arah (0,5 = tebakan acak) |
+|---|---|---|
+| 2023 | 2,1% | 0,483 |
+| 2024 | 6,1% | 0,538 |
+| 2025-2026 (uji) | 5,3% | 0,475 |
 
-   * Mengelola posisi, penempatan Limit Buy, dan eksekusi Take Profit (TP) & Stop Loss (SL) Tradisional (berbasis persentase).
+- **Volatilitas:** ada kemampuan prediksi kecil yang bertahan di semua periode.
+- **Arah harga:** tidak bisa diprediksi. Hasil bagus di 2024 tidak terulang di tahun lain.
 
-   * **Peran DL:** Mengirim 100 *time steps* data historis ke API DL Python pada setiap siklus.
+Pengaruhnya pada strategi (portofolio 10 koin):
 
-   * **Keputusan Cut Loss:** Jika probabilitas DL (`prob_cutloss`) melebihi ambang batas (`DLProbThreshold`) *dan* posisi sedang mengalami kerugian, bot akan memicu Market Sell (Cut Loss).
+| Tahun | Tanpa DL | `DL_SIZING=true` | Drawdown | Sharpe |
+|---|---|---|---|---|
+| 2023 | +19,8% | +17,8% | 8,6% -> 7,7% | 1,37 -> 1,37 |
+| 2024 | +37,2% | +31,6% | 14,4% -> 12,7% | 1,54 -> 1,52 |
+| 2025 | -1,9% | -1,7% | 6,4% -> 5,7% | -0,25 -> -0,26 |
+| 2026 | +4,4% | +3,5% | 3,5% -> 3,0% | 0,62 -> 0,60 |
 
-2. **Layanan Prediksi Python (dl_models.py & prediction_api.py):**
+Drawdown turun karena posisinya lebih kecil, bukan karena prediksinya memilih waktu yang lebih baik.
+Karena itu `DL_SIZING` bawaannya `false`.
 
-   * **`dl_models.py`:** Berisi logika pelatihan model Ensemble (CNN-LSTM & GRU) dan fungsi penyimpanan/pemuatan model.
+Syarat kelayakan mula-mula hanya memakai 2024. Setelah pelatihan pertama syaratnya diperketat menjadi
+harus lolos di 2023 dan 2024, karena model arah sempat lolos padahal gagal di tahun lain.
 
-   * **`prediction_api.py`:** Membungkus model DL yang sudah dilatih ke dalam server web API Flask yang ringan.
+## Menjalankan
 
-   * **Input:** Data *time series* \[100x5\] (fitur: Price Change, PnL Ratio, Volatility, RSI, Volume).
+Butuh Python 3.10-3.13 dan candle di `../data/candles`.
 
-   * **Output:** Probabilitas risiko Cut Loss (0.0 - 1.0) dari Ensemble model.
-   
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python train.py       # beberapa menit, menyimpan ke model/
+.venv/bin/python app.py         # http://127.0.0.1:8000, ganti dengan DL_PORT
+.venv/bin/python -m unittest
+```
 
+Lalu isi `DL_URL=http://127.0.0.1:8000` di `.env` bot.
 
-## 🛠️ Persiapan Lingkungan
-
-Anda memerlukan **Go** (untuk Bot Trading) dan **Python** (untuk Layanan DL).
-
-### 1. Persiapan Lingkungan Python (Prediction Service)
-
-Pastikan Anda berada di direktori `prediction_service/` dan telah mengaktifkan `venv`.
-
-1. **Instal Dependensi:**
-
-   ```bash
-   pip install -r requirements.txt
-   
-   ```
-
-2. **Latih Model (Hanya sekali):**
-   Jalankan skrip training untuk membuat file model `.h5` yang diperlukan.
-
-   ```bash
-   python dl_models.py
-   
-   ```
-
-3. **Jalankan API DL (Wajib berjalan 24/7):**
-   API ini harus berjalan di *background* sebelum Anda menjalankan bot Go. API ini akan *listen* pada port `8000`.
-
-   ```bash
-   python prediction_api.py
-   
-   ```
-
-   Output: `* Running on http://127.0.0.1:8000 (Press CTRL+C to quit)`
-
-### 2. Persiapan Lingkungan Go (Safe-Mode Core)
-
-Pastikan Anda telah menginstal Go dan memiliki file `.env` yang dikonfigurasi.
-
-1. **Konfigurasi `.env`:**
-   Tambahkan variabel lingkungan untuk API DL.
-
-   ```bash
-   # Konfigurasi Indodax
-   API_KEY="your_indodax_api_key"
-   API_SECRET="your_indodax_secret"
-   DRY_RUN="false" # Atur ke "true" untuk simulasi
-   
-   # Konfigurasi Layanan DL
-   # Pastikan ini sama dengan alamat tempat prediction_api.py berjalan
-   DL_SERVICE_URL="[http://127.0.0.1:8000](http://127.0.0.1:8000)"
-   
-   ```
-
-2. **Jalankan Bot Go:**
-
-   ```bash
-   go run main.go
-   
-   ```
-
-## 🚀 Alur Kerja Prediksi Cut Loss
-
-Setiap siklus polling di Bot Go akan mengikuti langkah-langkah berikut:
-
-1. **Pengambilan Data:** `monitor.Monitor` mengambil harga terbaru (`lastPrice`) dan memperbarui `priceBuffer`.
-
-2. **Pengecekan Posisi:** Jika ada posisi aktif (`pos.Active == true`), hitung PnL saat ini.
-
-3. **Format Data:** Fungsi `dl.FormatDataForDL` (di `service/dl/dl_service.go`) mengambil 100 data historis terakhir, melakukan *feature engineering* (5 fitur), dan menyiapkannya menjadi matriks \[100x5\].
-
-4. **Panggilan API:** Bot Go mengirimkan matriks \[100x5\] ke `POST http://127.0.0.1:8000/predict_cutloss`.
-
-5. **Eksekusi DL:** Server Python menjalankan data melalui model Ensemble CNN-LSTM & GRU, menghitung probabilitas rata-rata (`prob_cutloss`), dan mengembalikan JSON:
-
-   ```json
-   {
-     "prob_cutloss": 0.825,
-     "source_preds": {
-       "gru": 0.79,
-       "cnn_lstm": 0.86
-     }
-   }
-   
-   ```
+`GET /health` menampilkan versi dan laporan model. `POST /v1/predict` menerima
+`{"candles": [[time, open, high, low, close, volume], ...]}` minimal 1260 candle tertutup.

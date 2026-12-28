@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"safe-mode/internal/advisor"
 	"safe-mode/internal/api"
 	"safe-mode/internal/config"
 	"safe-mode/internal/engine"
@@ -64,8 +65,15 @@ func run() error {
 		defer cancel()
 		tg.Close(ctx)
 	}()
-	eng, err := engine.New(engine.Config{Mode: cfg.Mode(), Pairs: cfg.Pairs, Timeframe: cfg.Timeframe,
-		Interval: cfg.PollInterval, Policy: risk.FromConfig(cfg)}, ex, db, state, tg)
+	ecfg := engine.Config{Mode: cfg.Mode(), Pairs: cfg.Pairs, Timeframe: cfg.Timeframe,
+		Interval: cfg.PollInterval, Policy: risk.FromConfig(cfg), Sizing: cfg.DLSizing}
+	if cfg.DLURL != "" && cfg.Timeframe != 240 {
+		log.Print("prediksi deep learning dimatikan: modelnya hanya untuk candle 240 menit")
+	} else if cfg.DLURL != "" {
+		ecfg.Advisor = advisor.New(cfg.DLURL)
+		log.Printf("prediksi deep learning dari %s, mengatur ukuran posisi: %t", cfg.DLURL, cfg.DLSizing)
+	}
+	eng, err := engine.New(ecfg, ex, db, state, tg)
 	if err != nil {
 		return err
 	}

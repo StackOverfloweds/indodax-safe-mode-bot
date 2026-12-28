@@ -1,3 +1,5 @@
+> **Belum terhubung ke bot.** Dokumen ini menjelaskan rancangan lama, dan modelnya dilatih dengan data acak.
+> Kelanjutannya ada di issue #12.
 
 # 🧠 Bot Trading Safe-Mode dengan Deep Learning (DL) Cut Loss
 

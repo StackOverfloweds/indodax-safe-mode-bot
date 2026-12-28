@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -26,6 +27,9 @@ const (
 	// maxMisses adalah jumlah jawaban "order tidak dikenal" sebelum order beli yang
 	// tidak pernah dikonfirmasi dianggap tidak sampai ke bursa.
 	maxMisses = 3
+	// maxMissing adalah jumlah siklus koin harus tidak terlihat di wallet sebelum
+	// posisi dianggap sudah dijual atau ditarik manual.
+	maxMissing = 3
 	// jumpPct: lonjakan harga di atas ini harus terlihat dua kali sebelum dipercaya.
 	jumpPct = 10.0
 	// alertAfter adalah jumlah siklus gagal berturut-turut sebelum pemberitahuan dikirim.
@@ -66,6 +70,7 @@ type memory struct {
 	signal    strategy.Signal
 	ticker    exchange.Ticker
 	lastBid   float64
+	missing   int
 	failures  int
 	lastError string
 	updated   time.Time
@@ -286,10 +291,10 @@ func (e *Engine) syncEntries(ctx context.Context, pair string, rules exchange.Ru
 	for _, o := range p.Entries {
 		got, err := e.ex.OrderByClientID(ctx, pair, o.ClientID)
 		if err != nil {
-			if !o.Accepted && exchange.Unknown(err) {
+			if !o.Accepted && exchange.NotFound(err) {
 				o.Misses++
 				changed = true
-				if o.Misses >= maxMisses {
+				if o.Misses >= maxMisses && e.notOpen(ctx, pair, o.ClientID) {
 					log.Printf("[%s] order beli %s tidak pernah sampai ke bursa", pair, o.ClientID)
 					continue
 				}
@@ -318,6 +323,12 @@ func (e *Engine) syncEntries(ctx context.Context, pair string, rules exchange.Ru
 	return errors.Join(errs...)
 }
 
+// notOpen memastikan order juga tidak ada di daftar order terbuka.
+func (e *Engine) notOpen(ctx context.Context, pair, clientID string) bool {
+	open, err := e.ex.OpenOrders(ctx, pair)
+	return err == nil && !slices.ContainsFunc(open, func(o exchange.Order) bool { return o.ClientID == clientID })
+}
+
 func (e *Engine) addFill(pair string, qty, limit, fee float64) {
 	p := e.st.Pairs[pair]
 	if p.Position == nil {
@@ -334,7 +345,7 @@ func (e *Engine) addFill(pair string, qty, limit, fee float64) {
 // Order baru dihapus dari state setelah bursa memastikan statusnya.
 func (e *Engine) cancelStale(ctx context.Context, pair string) error {
 	p := e.st.Pairs[pair]
-	all := e.mem[pair].signal.Action == strategy.StrongSell || e.db.Paused()
+	all := e.mem[pair].signal.Action == strategy.StrongSell || e.db.Paused() || e.cfg.Policy.Halted(e.st.Day)
 	return e.cancelEntries(ctx, pair, func(o store.EntryOrder) bool {
 		return all || e.now().Sub(o.CreatedAt) >= e.cfg.Policy.EntryTTL
 	}, p.Entries)
@@ -346,7 +357,7 @@ func (e *Engine) cancelEntries(ctx context.Context, pair string, want func(store
 		if !want(o) {
 			continue
 		}
-		if err := e.ex.Cancel(ctx, pair, o.ClientID); err != nil && !exchange.Unknown(err) {
+		if err := e.ex.Cancel(ctx, pair, o.ClientID); err != nil && !exchange.NotFound(err) {
 			errs = append(errs, fmt.Errorf("membatalkan order beli: %w", err))
 		}
 	}
@@ -367,7 +378,10 @@ func (e *Engine) exit(ctx context.Context, pair string, rules exchange.Rules, bi
 		return errors.Join(append(errs, fmt.Errorf("saldo sebelum jual: %w", err))...)
 	}
 	sellable := func(q float64) bool { return q >= rules.MinQty && q*bid >= rules.MinNotional }
-	coin := bal[exchange.Coin(pair)]
+	coin, ok := bal[exchange.Coin(pair)]
+	if !ok {
+		return errors.Join(append(errs, errors.New("saldo koin tidak ada di jawaban bursa"))...)
+	}
 	qty := rules.FloorQty(min(p.Position.Qty, coin.Free))
 	if !sellable(qty) {
 		switch {
@@ -379,11 +393,16 @@ func (e *Engine) exit(ctx context.Context, pair string, rules exchange.Rules, bi
 		case coin.Held > 0:
 			return errors.Join(append(errs, errors.New("koin tertahan order lain; batalkan order itu agar bot bisa menjual"))...)
 		default:
+			m := e.mem[pair]
+			if m.missing++; m.missing < maxMissing {
+				return errors.Join(append(errs, fmt.Errorf("koin posisi tidak terlihat di wallet (%d/%d)", m.missing, maxMissing))...)
+			}
 			e.say("%s: koin posisi tidak ada lagi di wallet (dijual atau ditarik manual); bot berhenti mencatatnya", pair)
 		}
-		p.Position, p.LastSell = nil, e.now()
+		p.Position, p.LastSell, e.mem[pair].missing = nil, e.now(), 0
 		return errors.Join(append(errs, e.save())...)
 	}
+	e.mem[pair].missing = 0
 	p.Exit = &store.ExitOrder{ClientID: newID("s"), Qty: qty, RefPrice: bid, Reason: why}
 	if err := e.save(); err != nil {
 		p.Exit = nil
@@ -414,13 +433,15 @@ func (e *Engine) placeExit(ctx context.Context, pair string) error {
 }
 
 // syncExit mencocokkan order jual. Pengiriman ulang memakai ID yang sama, sehingga
-// bursa menolak bila order pertama sebenarnya sudah masuk.
+// bursa menolak bila order pertama sebenarnya sudah masuk. Karena aman diulang,
+// penolakan apa pun saat memeriksa boleh memicu pengiriman ulang; menunggu justru
+// berisiko membuat stop loss macet.
 func (e *Engine) syncExit(ctx context.Context, pair string, rules exchange.Rules) error {
 	p := e.st.Pairs[pair]
 	x := p.Exit
 	got, err := e.ex.OrderByClientID(ctx, pair, x.ClientID)
 	if err != nil {
-		if x.Accepted || !exchange.Unknown(err) {
+		if x.Accepted || !exchange.Rejected(err) {
 			return err
 		}
 		if err := e.placeExit(ctx, pair); err != nil {

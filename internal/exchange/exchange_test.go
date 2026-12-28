@@ -75,3 +75,15 @@ func TestClosedCandles(t *testing.T) {
 		t.Errorf("candle selesai terbuang: %d", n)
 	}
 }
+
+func TestNotFound(t *testing.T) {
+	for msg, want := range map[string]bool{"Order not found": true, "order does not exist": true,
+		"Invalid credentials. API not found or session has expired.": false, "Too many requests": false, "": false} {
+		if got := NotFound(&APIError{Message: msg}); got != want {
+			t.Errorf("%q: %v", msg, got)
+		}
+	}
+	if NotFound(errors.New("order not found")) {
+		t.Error("hanya jawaban bursa yang dihitung")
+	}
+}

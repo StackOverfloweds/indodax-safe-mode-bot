@@ -131,20 +131,18 @@ func Rejected(err error) bool {
 	return errors.Is(err, ErrInvalidOrder) || errors.As(err, &api)
 }
 
-// Unknown bernilai true bila bursa menjawab bahwa order tidak dikenal. Gangguan akses
-// (batas request, kredensial, nonce) bukan bukti bahwa order tidak ada.
-func Unknown(err error) bool {
+// NotFound bernilai true hanya bila bursa menyatakan order tidak ada. Penolakan lain,
+// misalnya batas request atau kredensial, bukan bukti bahwa order tidak ada.
+// Dokumentasi Indodax tidak mencantumkan kalimat pastinya; kalimat yang tidak dikenal
+// membuat bot menunggu dan memberi tahu, bukan melupakan order.
+func NotFound(err error) bool {
 	var api *APIError
 	if !errors.As(err, &api) {
 		return false
 	}
-	text := strings.ToLower(api.Code + " " + api.Message)
-	for _, s := range []string{"too_many", "too many", "credential", "nonce", "permission", "maintenance", "timestamp"} {
-		if strings.Contains(text, s) {
-			return false
-		}
-	}
-	return true
+	text := strings.ToLower(strings.ReplaceAll(api.Code+" "+api.Message, "_", " "))
+	return strings.Contains(text, "order") &&
+		(strings.Contains(text, "not found") || strings.Contains(text, "not exist"))
 }
 
 var clientIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,36}$`)

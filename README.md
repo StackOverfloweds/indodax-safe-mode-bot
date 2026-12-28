@@ -59,6 +59,18 @@ Sinyal dihitung dari candle yang sudah tutup:
 - SL dieksekusi sebagai market sell, jadi harga jual bisa lebih buruk dari batasnya.
 - Simulasi selalu mengisi order secara penuh dan mengabaikan kedalaman pasar.
 
+## API dashboard
+
+Aktif bila `API_TOKEN` diisi (`openssl rand -hex 32`). Kontraknya: [docs/openapi.yaml](docs/openapi.yaml).
+
+```bash
+curl -H "Authorization: Bearer $API_TOKEN" http://127.0.0.1:8080/api/v1/status
+```
+
+API hanya bisa membaca keadaan bot dan menjeda atau melanjutkan pembelian baru; tidak ada endpoint
+untuk memasang order. Alamat bawaannya hanya bisa diakses dari komputer yang sama. Bila ingin
+dibuka ke jaringan, pasang reverse proxy HTTPS.
+
 ## Struktur
 
 | Folder | Isi |
@@ -71,6 +83,7 @@ Sinyal dihitung dari candle yang sudah tutup:
 | `internal/risk` | TP/SL, ukuran posisi, batas rugi |
 | `internal/engine` | Siklus trading |
 | `internal/store` | State dan riwayat trade di `data/` |
+| `internal/api` | REST API untuk dashboard |
 | `internal/notify` | Telegram |
 | `prediction_service` | Eksperimen deep learning, **belum terhubung ke bot** |
 

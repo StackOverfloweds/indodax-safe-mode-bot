@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Indodax Safe Mode Bot API
-  version: 1.2.0
+  version: 1.3.0
   description: Dipakai dashboard. Semua waktu berformat RFC 3339 kecuali disebutkan lain; semua nilai uang dalam IDR.
 servers:
   - url: http://127.0.0.1:8080
@@ -113,6 +113,17 @@ paths:
                 type: array
                 items: { $ref: "#/components/schemas/EquityPoint" }
         "401": { $ref: "#/components/responses/Error" }
+  /api/v1/account:
+    get:
+      operationId: getAccount
+      description: Saldo akun Indodax sungguhan selama bot simulasi. Dibaca tiap menit dan tidak dipakai untuk trading.
+      responses:
+        "200":
+          description: Hasil pembacaan terakhir
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        "401": { $ref: "#/components/responses/Error" }
   /api/v1/entries/pause:
     post:
       operationId: pauseEntries
@@ -171,6 +182,28 @@ components:
         pairs:
           type: array
           items: { $ref: "#/components/schemas/PairStatus" }
+    Account:
+      type: object
+      required: [state, error, updated_at, assets]
+      properties:
+        state:
+          type: string
+          enum: ["off", live, loading, ok, error]
+          description: off = API key belum diisi; live = bot live, saldonya ada di status; error = assets adalah bacaan terakhir yang berhasil
+        error: { type: string, description: Kosong bila tidak ada masalah }
+        updated_at: { type: string, format: date-time, description: Tahun 0001 bila belum pernah berhasil }
+        assets:
+          type: array
+          description: IDR dulu, lalu menurut nilai
+          items: { $ref: "#/components/schemas/AccountAsset" }
+    AccountAsset:
+      type: object
+      required: [asset, free, held, price]
+      properties:
+        asset: { type: string, example: btc }
+        free: { type: number }
+        held: { type: number, description: Tertahan order terbuka }
+        price: { type: number, description: Harga dalam IDR; 0 bila tidak diketahui }
     Asset:
       type: object
       required: [asset, free, held, bot, price]

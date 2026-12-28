@@ -305,3 +305,11 @@ func TestRulesSurviveOutage(t *testing.T) {
 		t.Errorf("aturan lama tidak dipakai saat diblokir: %+v %v", r, err)
 	}
 }
+
+func TestPrices(t *testing.T) {
+	c := fake(t, map[string]string{"/api/ticker_all": `{"tickers":{"btc_idr":{"buy":"900"},"ada_idr":{"buy":"rusak"},"nol_idr":{"buy":"0"},"eth_btc":{"buy":"1"}}}`}, nil)
+	p, err := c.Prices(ctx)
+	if err != nil || len(p) != 1 || p["btc"] != 900 {
+		t.Errorf("%v %v", p, err)
+	}
+}

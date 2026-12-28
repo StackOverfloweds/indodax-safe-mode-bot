@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"path/filepath"
 	"time"
 
 	"safe-mode/internal/advisor"
@@ -14,6 +15,7 @@ import (
 	"safe-mode/internal/exchange"
 	"safe-mode/internal/exchange/indodax"
 	"safe-mode/internal/history"
+	"safe-mode/internal/ratelimit"
 	"safe-mode/internal/risk"
 	"safe-mode/internal/strategy"
 )
@@ -52,6 +54,7 @@ func main() {
 	}
 	// Tanpa API key: hanya data publik yang bisa diakses.
 	md := indodax.New(cfg.PublicURL, cfg.TapiURL, "", "")
+	md.Gate = ratelimit.New(filepath.Join(cfg.DataDir, "ratelimit"))
 	md.SellTax = cfg.SellTaxPct / 100
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"path/filepath"
 	"testing"
@@ -24,12 +25,13 @@ type market struct {
 	bid    float64
 	tf     time.Duration
 	now    *time.Time
-	broken bool // hanya candle yang gagal
-	calls  int  // jumlah permintaan candle
+	at     time.Time // waktu harga; nol = tidak dilaporkan
+	broken bool      // hanya candle yang gagal
+	calls  int       // jumlah permintaan candle
 }
 
 func (m *market) Ticker(context.Context, string) (exchange.Ticker, error) {
-	return exchange.Ticker{Last: m.bid, Bid: m.bid, Ask: m.bid + 1, High: m.bid * 1.1, Low: m.bid * 0.9}, nil
+	return exchange.Ticker{Time: m.at, Last: m.bid, Bid: m.bid, Ask: m.bid + 1, High: m.bid * 1.1, Low: m.bid * 0.9}, nil
 }
 func (m *market) Candles(context.Context, string, int, int) ([]exchange.Candle, error) {
 	m.calls++
@@ -694,4 +696,41 @@ func TestRejectedResendEventuallyRetries(t *testing.T) {
 	r.step(940_000)
 	r.wantPosition(false)
 	r.wantTrade(risk.StopLoss)
+}
+
+type inbox struct{ msgs []string }
+
+func (b *inbox) Notify(m string) { b.msgs = append(b.msgs, m) }
+
+func TestBlockedIPAlertsOnce(t *testing.T) {
+	r := newRig(t)
+	r.buy()
+	box := &inbox{}
+	r.e.notifier = box
+	err := fmt.Errorf("ticker: %w", &exchange.BlockedError{Until: time.Now().Add(time.Hour)})
+	for range 30 {
+		r.e.report(pair, err)
+	}
+	if len(box.msgs) != 1 || r.status().Error == "" {
+		t.Errorf("%d pemberitahuan: %q", len(box.msgs), box.msgs)
+	}
+	r.step(1_000_000)
+	r.wantPosition(true)
+	if len(box.msgs) != 2 {
+		t.Errorf("akhir blokir tidak diberitahukan: %q", box.msgs)
+	}
+}
+
+// Harga dari cache yang sama tidak boleh dihitung sebagai konfirmasi lonjakan.
+func TestSpikeNeedsNewPrice(t *testing.T) {
+	r := newRig(t)
+	r.buy()
+	r.mkt.at = time.Unix(100, 0)
+	for range 3 {
+		r.step(500_000)
+	}
+	r.wantPosition(true)
+	r.mkt.at = time.Unix(110, 0)
+	r.step(500_000)
+	r.wantPosition(false)
 }

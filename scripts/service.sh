@@ -100,6 +100,13 @@ status() {
 		echo "bot: berhenti"
 	fi
 	if p=$(pid dl); then echo "layanan prediksi: berjalan (PID $p)"; else echo "layanan prediksi: berhenti"; fi
+	local next blocked slow left
+	if read -r next blocked slow 2>/dev/null <data/ratelimit; then
+		left=$((blocked / 1000 - $(date +%s)))
+		if [ "$left" -gt 0 ]; then
+			echo "PERHATIAN: IP diblokir Indodax, sisa $((left / 60 + 1)) menit; stop loss tidak terpantau"
+		fi
+	fi
 	if [ -f data/bot.log ]; then
 		echo "log terakhir:"
 		tail -n 8 data/bot.log

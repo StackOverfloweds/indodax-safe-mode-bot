@@ -57,8 +57,21 @@ pair itu; koin yang lebih bergejolak dibeli lebih sedikit. Sinyal jarang muncul:
 - Bot hanya menjual koin yang dibelinya sendiri.
 - Pembelian baru berhenti bila rugi terealisasi hari itu (WIB) mencapai `MAX_DAILY_LOSS_PERCENT`.
 - Sinyal jual yang muncul saat bot mati tetap dijalankan begitu bot hidup lagi.
-- Permintaan ke API publik dibatasi agar IP tidak diblokir Indodax.
+- Permintaan ke bursa dijaga jauh di bawah batasnya; lihat [Batas permintaan](#batas-permintaan-indodax).
 - Lonjakan harga di atas 10% harus terlihat dua kali sebelum dipercaya.
+
+### Batas permintaan Indodax
+
+Indodax mengizinkan 180 permintaan per menit untuk satu IP dan memblokir pelanggar sekitar 30 menit.
+Selama diblokir bot tidak bisa membaca harga, **jadi stop loss tidak terpantau.** Pencegahannya:
+
+- Harga semua pair diambil dalam satu permintaan. Pemakaian normal sekitar 7 permintaan per menit.
+- Bot, backtest, dan `make data` berbagi satu jatah, maksimal 100 per menit, lewat `data/ratelimit`.
+- Bila tetap terblokir, bot berhenti meminta sampai waktunya habis (juga setelah restart), mengirim satu
+  pemberitahuan, lalu melanjutkan dengan laju separuh selama satu jam.
+
+Jatah ini berlaku per folder `data`. Program lain, browser, atau salinan bot di folder lain dengan IP
+yang sama tidak ikut terhitung.
 
 ### Batasan
 
@@ -101,6 +114,7 @@ dibuka ke jaringan, pasang reverse proxy HTTPS.
 | `internal/exchange` | Kontrak bursa, klien Indodax, bursa simulasi |
 | `internal/strategy` | Sinyal |
 | `internal/history` | Cache candle di `data/candles` |
+| `internal/ratelimit` | Jatah permintaan yang dipakai bersama |
 | `internal/risk` | Stop loss, ukuran posisi, batas rugi |
 | `internal/engine` | Siklus trading |
 | `internal/store` | State dan riwayat trade di `data/` |

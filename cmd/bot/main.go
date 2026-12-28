@@ -17,6 +17,7 @@ import (
 	"safe-mode/internal/exchange/indodax"
 	"safe-mode/internal/exchange/paper"
 	"safe-mode/internal/notify"
+	"safe-mode/internal/ratelimit"
 	"safe-mode/internal/risk"
 	"safe-mode/internal/store"
 )
@@ -43,19 +44,20 @@ func run() error {
 		return err
 	}
 
+	gate := ratelimit.New(filepath.Join(cfg.DataDir, "ratelimit"))
 	tax := cfg.SellTaxPct / 100
 	var ex exchange.Exchange
 	if cfg.DryRun {
 		// API key tidak diteruskan, sehingga mode simulasi mustahil mengirim order.
 		public := indodax.New(cfg.PublicURL, cfg.TapiURL, "", "")
-		public.SellTax = tax
+		public.SellTax, public.Gate = tax, gate
 		ex, err = paper.New(public, filepath.Join(cfg.DataDir, "paper.json"), cfg.PaperBalance)
 		if err != nil {
 			return err
 		}
 	} else {
 		private := indodax.New(cfg.PublicURL, cfg.TapiURL, cfg.APIKey, cfg.APISecret)
-		private.SellTax = tax
+		private.SellTax, private.Gate = tax, gate
 		ex = private
 	}
 

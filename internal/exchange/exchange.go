@@ -118,6 +118,13 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("bursa menolak (%s): %s", e.Code, e.Message)
 }
 
+// BlockedError berarti bursa sedang menolak semua permintaan data dari IP ini.
+type BlockedError struct{ Until time.Time }
+
+func (e *BlockedError) Error() string {
+	return "API publik Indodax memblokir IP ini sampai " + e.Until.Local().Format("15:04:05")
+}
+
 var (
 	// ErrDuplicateID berarti client_order_id sudah pernah diterima bursa.
 	ErrDuplicateID = errors.New("client_order_id sudah dipakai")

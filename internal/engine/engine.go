@@ -74,6 +74,8 @@ type Engine struct {
 	// Setelah layanan prediksi gagal, semua pair menunggu sampai adviseAt.
 	adviseAt   time.Time
 	adviseDown bool
+	// blockedUntil diisi selama bursa memblokir IP ini.
+	blockedUntil time.Time
 
 	snapMu sync.RWMutex
 	snap   Status
@@ -86,6 +88,7 @@ type memory struct {
 	signal    strategy.Signal
 	ticker    exchange.Ticker
 	lastBid   float64
+	jumpAt    time.Time // waktu harga bursa saat lonjakan terlihat
 	nextFetch time.Time
 	advice    *advisor.Advice
 	note      string // alasan sinyal beli tidak dijalankan
@@ -143,6 +146,20 @@ func (e *Engine) Step(ctx context.Context) {
 
 func (e *Engine) report(pair string, err error) {
 	m := e.mem[pair]
+	var blocked *exchange.BlockedError
+	if errors.As(err, &blocked) {
+		m.lastError = err.Error()
+		if !blocked.Until.Equal(e.blockedUntil) {
+			e.blockedUntil = blocked.Until
+			e.say("%v. Bot melanjutkan sendiri setelahnya; selama itu stop loss tidak terpantau", blocked)
+		}
+		e.refreshSnapshot()
+		return
+	}
+	if err == nil && !e.blockedUntil.IsZero() {
+		e.blockedUntil = time.Time{}
+		e.say("blokir IP berakhir, harga kembali terpantau")
+	}
 	if err == nil {
 		if m.failures >= alertAfter {
 			e.say("%s: kembali normal setelah %d siklus gagal", pair, m.failures)
@@ -173,9 +190,16 @@ func (e *Engine) stepPair(ctx context.Context, pair string) error {
 	if err != nil {
 		return fmt.Errorf("ticker: %w", err)
 	}
+	// Jawaban yang sama dari cache tidak boleh mengonfirmasi lonjakannya sendiri.
+	if !m.jumpAt.IsZero() && tick.Time.Equal(m.jumpAt) {
+		return errors.New("harga melonjak; menunggu harga baru dari bursa")
+	}
 	prev := m.lastBid
-	m.lastBid = tick.Bid
+	m.lastBid, m.jumpAt = tick.Bid, time.Time{}
 	if prev > 0 && math.Abs(tick.Bid/prev-1)*100 > jumpPct {
+		if tick.Time.Unix() > 0 {
+			m.jumpAt = tick.Time
+		}
 		return fmt.Errorf("harga melonjak dari %.8g ke %.8g; menunggu konfirmasi siklus berikutnya", prev, tick.Bid)
 	}
 	m.ticker = tick

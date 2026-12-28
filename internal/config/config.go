@@ -57,7 +57,7 @@ type Config struct {
 
 // Load membaca .env (bila ada) lalu environment.
 func Load() (*Config, error) {
-	if err := loadDotenv(); err != nil {
+	if err := loadDotenv(".env"); err != nil {
 		return nil, err
 	}
 	return FromEnv(os.Getenv)
@@ -66,7 +66,7 @@ func Load() (*Config, error) {
 // LoadPaper seperti Load tetapi selalu mode simulasi dan tanpa kredensial, apa pun
 // isi .env. Dipakai alat yang tidak boleh memasang order.
 func LoadPaper() (*Config, error) {
-	if err := loadDotenv(); err != nil {
+	if err := loadDotenv(".env"); err != nil {
 		return nil, err
 	}
 	return FromEnv(paperEnv(os.Getenv))
@@ -84,11 +84,17 @@ func paperEnv(getenv func(string) string) func(string) string {
 	}
 }
 
-func loadDotenv() error {
-	if err := godotenv.Load(); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("membaca .env: %w", err)
+// loadDotenv tidak meneruskan error parser karena pesannya memuat potongan isi file.
+func loadDotenv(path string) error {
+	err := godotenv.Load(path)
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-	return nil
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return fmt.Errorf("membaca .env: %w", pathErr)
+	}
+	return errors.New("membaca .env: format tidak valid (isi tidak ditampilkan karena bisa memuat rahasia)")
 }
 
 // FromEnv membangun Config dari fungsi pembaca variabel, sehingga mudah diuji.

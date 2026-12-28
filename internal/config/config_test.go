@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -54,5 +56,19 @@ func TestPaperEnvNeverLive(t *testing.T) {
 	c, err := FromEnv(paperEnv(env(map[string]string{"DRY_RUN": "false", "LIVE_CONFIRM": LiveConfirmation, "API_KEY": "k", "API_SECRET": "s", "STOP_LOSS_PERCENT": "3"})))
 	if err != nil || !c.DryRun || c.APIKey != "" || c.APISecret != "" || c.StopLossPct != 3 {
 		t.Fatalf("%+v %v", c, err)
+	}
+}
+
+func TestDotenvErrorHidesContent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".env")
+	if err := loadDotenv(path); err != nil {
+		t.Errorf("file yang tidak ada bukan error: %v", err)
+	}
+	const secret = "RAHASIA123"
+	if err := os.WriteFile(path, []byte("API_SECRET "+secret+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := loadDotenv(path); err == nil || strings.Contains(err.Error(), secret) {
+		t.Errorf("err=%v", err)
 	}
 }

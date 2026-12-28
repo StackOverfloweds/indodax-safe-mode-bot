@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Indodax Safe Mode Bot API
-  version: 1.0.0
+  version: 1.1.0
   description: Dipakai dashboard. Semua waktu berformat RFC 3339 kecuali disebutkan lain; semua nilai uang dalam IDR.
 servers:
   - url: http://127.0.0.1:8080
@@ -59,6 +59,45 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/TradeList" }
         "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+  /api/v1/ticks:
+    get:
+      operationId: getTicks
+      parameters:
+        - { name: pair, in: query, required: true, schema: { type: string }, example: btc_idr }
+      responses:
+        "200":
+          description: Harga yang dibaca bot sekitar satu jam terakhir, terlama lebih dulu
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Tick" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/events:
+    get:
+      operationId: getEvents
+      responses:
+        "200":
+          description: Kejadian sejak bot berjalan (maksimal 200), terbaru lebih dulu
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Event" }
+        "401": { $ref: "#/components/responses/Error" }
+  /api/v1/equity:
+    get:
+      operationId: getEquity
+      responses:
+        "200":
+          description: Riwayat ekuitas hingga 90 hari (maksimal 1000 titik), terlama lebih dulu
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/EquityPoint" }
         "401": { $ref: "#/components/responses/Error" }
   /api/v1/entries/pause:
     post:
@@ -196,6 +235,26 @@ components:
         low: { type: number }
         close: { type: number }
         volume: { type: number }
+    Tick:
+      type: object
+      required: [time, price]
+      properties:
+        time: { type: integer, format: int64, description: Detik Unix }
+        price: { type: number }
+    Event:
+      type: object
+      required: [time, pair, kind, message]
+      properties:
+        time: { type: string, format: date-time }
+        pair: { type: string, description: Kosong bila menyangkut seluruh bot }
+        kind: { type: string, enum: [scan, order, buy, sell, info, warn] }
+        message: { type: string }
+    EquityPoint:
+      type: object
+      required: [time, equity]
+      properties:
+        time: { type: integer, format: int64, description: Detik Unix }
+        equity: { type: number }
     TradeList:
       type: object
       required: [total, wins, pnl, trades]

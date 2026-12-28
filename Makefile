@@ -5,13 +5,16 @@ DAYS ?= 365
 N ?= 50
 PY := prediction_service/.venv/bin/python
 
-.PHONY: help setup setup-dl build start paper stop restart status logs data train backtest test
+.PHONY: help setup token setup-dl build start paper stop restart status logs data train backtest test
 
 help: ## Tampilkan daftar perintah
 	@awk -F ':.*## ' '/^[a-z-]+:.*## /{printf "  make %-10s %s\n", $$1, $$2}' Makefile
 
 setup: build ## Siapkan bot: buat .env bila belum ada, lalu build
 	@scripts/service.sh env
+
+token: ## Tampilkan token dashboard; dibuat di .env bila belum ada
+	@scripts/service.sh token
 
 setup-dl: ## Siapkan Python untuk deep learning (unduhan sekitar 500 MB)
 	@scripts/service.sh venv

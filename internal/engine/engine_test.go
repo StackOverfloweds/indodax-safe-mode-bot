@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -733,4 +734,33 @@ func TestSpikeNeedsNewPrice(t *testing.T) {
 	r.mkt.at = time.Unix(110, 0)
 	r.step(500_000)
 	r.wantPosition(false)
+}
+
+func TestDashboardHistory(t *testing.T) {
+	r := newRig(t)
+	r.buy()
+	kinds := map[string]bool{}
+	for _, ev := range r.e.Events() {
+		kinds[ev.Kind] = true
+		if ev.Pair != pair || strings.HasPrefix(ev.Message, pair) {
+			t.Errorf("%+v", ev)
+		}
+	}
+	if !kinds["scan"] || !kinds["order"] || !kinds["buy"] {
+		t.Errorf("kejadian: %v", kinds)
+	}
+	for range maxTicks + 5 {
+		r.step(1_000_000)
+	}
+	ticks, ok := r.e.Ticks(pair)
+	if !ok || len(ticks) != maxTicks || ticks[len(ticks)-1].Price != 1_000_000 {
+		t.Errorf("%d tick", len(ticks))
+	}
+	if _, ok := r.e.Ticks("asing_idr"); ok {
+		t.Error("pair asing diterima")
+	}
+	eq := r.e.Equity()
+	if len(eq) < 2 || eq[1].Time-eq[0].Time < 300 {
+		t.Fatalf("ekuitas: %v", eq)
+	}
 }

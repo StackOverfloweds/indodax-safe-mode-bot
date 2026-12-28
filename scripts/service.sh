@@ -124,6 +124,21 @@ make_env() {
 	echo ".env dibuat dalam mode simulasi. Jalankan: make start"
 }
 
+token() {
+	[ -f .env ] || { echo "Jalankan dulu: make setup" >&2; exit 1; }
+	local t
+	t=$(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?API_TOKEN[[:space:]]*=[[:space:]]*["'"'"']?([^"'"'"'[:space:]#]+).*/\2/p' .env | tail -n 1)
+	if [ -z "$t" ]; then
+		t=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+		# Baris kosong lama dihapus agar tidak ada dua API_TOKEN.
+		local rest
+		rest=$(grep -vE '^[[:space:]]*(export[[:space:]]+)?API_TOKEN[[:space:]]*=' .env || true)
+		printf '%s\n\nAPI_TOKEN=%s\n' "$rest" "$t" >.env
+		echo "API_TOKEN ditambahkan ke .env. Muat ulang bot: make stop, lalu make start atau make paper" >&2
+	fi
+	echo "$t"
+}
+
 venv() {
 	cd "$DL_DIR"
 	if [ ! -x .venv/bin/python ]; then
@@ -146,6 +161,7 @@ venv() {
 
 case "${1:-}" in
 env) make_env ;;
+token) token ;;
 venv) venv ;;
 start) start ;;
 stop)
@@ -153,5 +169,5 @@ stop)
 	halt dl "layanan prediksi" 10
 	;;
 status) status ;;
-*) echo "pemakaian: scripts/service.sh env|venv|start|stop|status" >&2; exit 2 ;;
+*) echo "pemakaian: scripts/service.sh env|token|venv|start|stop|status" >&2; exit 2 ;;
 esac

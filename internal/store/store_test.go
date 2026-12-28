@@ -61,3 +61,27 @@ func TestLock(t *testing.T) {
 		g.Close()
 	}
 }
+
+func TestEquitySurvivesRestart(t *testing.T) {
+	dir := t.TempDir()
+	db, _, err := Open(dir, "paper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Unix()
+	for _, at := range []int64{now - 1000, now - 990, now - 500} {
+		if err := db.AddEquity(EquityPoint{at, 5}, 5*time.Minute); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f, _ := os.OpenFile(filepath.Join(dir, "equity-paper.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString("\n{\"time\":1")
+	f.Close()
+	if db, _, err = Open(dir, "paper"); err != nil || len(db.Equity()) != 2 {
+		t.Fatalf("%v %v", db.Equity(), err)
+	}
+	db.AddEquity(EquityPoint{now, 6}, 0)
+	if db, _, _ = Open(dir, "paper"); len(db.Equity()) != 3 {
+		t.Errorf("titik setelah baris terpotong hilang: %v", db.Equity())
+	}
+}

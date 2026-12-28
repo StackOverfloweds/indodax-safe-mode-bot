@@ -34,6 +34,9 @@ const (
 	jumpPct = 10.0
 	// alertAfter adalah jumlah siklus gagal berturut-turut sebelum pemberitahuan dikirim.
 	alertAfter  = 12
+	candleRetry = 30 * time.Second
+	// catchUp adalah candle tambahan (10 hari pada 4 jam) untuk menilai ulang masa bot mati.
+	catchUp     = 60
 	stepTimeout = 45 * time.Second
 )
 
@@ -70,6 +73,8 @@ type memory struct {
 	signal    strategy.Signal
 	ticker    exchange.Ticker
 	lastBid   float64
+	nextFetch time.Time
+	note      string // alasan sinyal beli tidak dijalankan
 	missing   int
 	failures  int
 	lastError string
@@ -82,7 +87,7 @@ func New(cfg Config, ex exchange.Exchange, db *store.Store, st store.State, n No
 	configured := map[string]bool{}
 	for _, p := range cfg.Pairs {
 		configured[p] = true
-		e.mem[p] = &memory{signal: strategy.Signal{Action: strategy.Wait, RSI: 50}}
+		e.mem[p] = &memory{signal: strategy.Signal{Action: strategy.Wait}}
 		if e.st.Pairs[p] == nil {
 			e.st.Pairs[p] = &store.Pair{}
 		}
@@ -182,15 +187,19 @@ func (e *Engine) stepPair(ctx context.Context, pair string) error {
 	e.st.Day = e.st.Day.Roll(e.now(), e.equity(bal["idr"].Total()))
 	e.publish(bal["idr"].Free, bal["idr"].Held)
 
-	if p.Position != nil {
-		if why := e.cfg.Policy.Exit(p.Position.Entry(), tick.Bid, m.signal); why != risk.None {
+	if pos := p.Position; pos != nil {
+		why := e.cfg.Policy.Exit(pos.Entry(), pos.Stop, tick.Bid, m.signal)
+		if why == risk.None && p.TrendOver {
+			why = risk.TrendExit
+		}
+		if why != risk.None {
 			errs = append(errs, e.exit(ctx, pair, rules, tick.Bid, why))
 			return errors.Join(errs...)
 		}
 	}
 	errs = append(errs, e.cancelStale(ctx, pair))
 	if entriesErr == nil {
-		errs = append(errs, e.enter(ctx, pair, rules, bal["idr"].Free))
+		errs = append(errs, e.enter(ctx, pair, rules, bal["idr"]))
 	}
 	return errors.Join(errs...)
 }
@@ -212,22 +221,52 @@ func (e *Engine) equity(idr float64) float64 {
 // refreshSignal mengambil candle hanya bila seharusnya sudah ada candle baru yang tutup.
 func (e *Engine) refreshSignal(ctx context.Context, pair string) error {
 	m, tf := e.mem[pair], time.Duration(e.cfg.Timeframe)*time.Minute
+	due, want := true, strategy.Window+catchUp+1
+	var last time.Time
+	if n := len(m.candles); n > 0 {
+		last = m.candles[n-1].Time
+		due = !e.now().Before(last.Add(2 * tf))
+		want = min(want, int(e.now().Sub(last)/tf)+2)
+	}
 	var err error
-	if n := len(m.candles); n == 0 || !e.now().Before(m.candles[n-1].Time.Add(2*tf)) {
+	if due && !e.now().Before(m.nextFetch) {
+		m.nextFetch = e.now().Add(candleRetry)
 		var cs []exchange.Candle
-		cs, err = e.ex.Candles(ctx, pair, e.cfg.Timeframe, strategy.Window+1)
-		if err == nil {
-			m.candles = exchange.ClosedCandles(cs, e.cfg.Timeframe, e.now())
-			m.signal = e.evaluate(m.candles)
-		} else {
+		if cs, err = e.ex.Candles(ctx, pair, e.cfg.Timeframe, want); err != nil {
 			err = fmt.Errorf("candle: %w", err)
+		} else {
+			err = e.addCandles(pair, exchange.ClosedCandles(cs, e.cfg.Timeframe, e.now()))
 		}
 	}
 	// Sinyal basi tidak boleh dipakai membeli maupun menjual.
 	if n := len(m.candles); n == 0 || e.now().Sub(m.candles[n-1].Time) > 4*tf {
-		m.signal = strategy.Signal{Action: strategy.Wait, RSI: 50}
+		m.signal = strategy.Signal{Action: strategy.Wait}
 	}
 	return err
+}
+
+func (e *Engine) addCandles(pair string, fresh []exchange.Candle) error {
+	p, m := e.st.Pairs[pair], e.mem[pair]
+	// Slice baru: salinan lama mungkin sedang dibaca API.
+	all := slices.Clone(m.candles)
+	for _, c := range fresh {
+		if len(all) == 0 || c.Time.After(all[len(all)-1].Time) {
+			all = append(all, c)
+		}
+	}
+	if len(all) == 0 || (len(m.candles) > 0 && len(all) == len(m.candles)) {
+		return nil
+	}
+	m.candles = all[max(0, len(all)-strategy.Window-catchUp):]
+	for i, c := range m.candles {
+		if p.Position != nil && !p.LastCandle.IsZero() && c.Time.After(p.LastCandle) &&
+			e.evaluate(m.candles[:i+1]).Action == strategy.Sell {
+			p.TrendOver = true
+		}
+	}
+	m.signal = e.evaluate(m.candles)
+	p.LastCandle = m.candles[len(m.candles)-1].Time
+	return e.save()
 }
 
 func (e *Engine) save() error {
@@ -239,45 +278,56 @@ func (e *Engine) save() error {
 
 // ---------- beli ----------
 
-func (e *Engine) enter(ctx context.Context, pair string, rules exchange.Rules, free float64) error {
+func (e *Engine) enter(ctx context.Context, pair string, rules exchange.Rules, idr exchange.Balance) error {
 	p, m := e.st.Pairs[pair], e.mem[pair]
-	if p.Position != nil || p.Exit != nil || len(p.Entries) > 0 || !rules.Tradable ||
-		!m.signal.Ready || e.db.Paused() || e.cfg.Policy.Halted(e.st.Day) ||
-		!e.cfg.Policy.CooledDown(e.now(), p.LastBuy, p.LastSell) ||
-		!strategy.WantEntry(m.signal, m.ticker.Last, m.ticker.High, m.ticker.Low) {
+	if p.Position != nil || p.Exit != nil || len(p.Entries) > 0 ||
+		!m.signal.Ready || m.signal.Action != strategy.Buy || m.signal.CandleTime.Equal(p.EnteredCandle) {
+		m.note = ""
 		return nil
 	}
-	legs := e.cfg.Policy.Plan(free, m.ticker.Bid, rules)
-	if len(legs) == 0 {
+	skip := func(why string) error {
+		if m.note != why {
+			m.note = why
+			log.Printf("[%s] sinyal beli dilewati: %s", pair, why)
+		}
 		return nil
 	}
-	for _, l := range legs {
-		p.Entries = append(p.Entries, store.EntryOrder{ClientID: newID("b"), Price: l.Price, Qty: l.Qty, CreatedAt: e.now()})
+	switch {
+	case e.db.Paused():
+		return skip("pembelian dijeda")
+	case e.cfg.Policy.Halted(e.st.Day):
+		return skip("batas rugi harian tercapai")
+	case !rules.Tradable:
+		return skip("pasar dihentikan bursa")
+	case !e.cfg.Policy.CooledDown(e.now(), p.LastBuy, p.LastSell):
+		return skip("cooldown")
 	}
+	share := e.equity(idr.Total()) / float64(len(e.cfg.Pairs))
+	plan, why := e.cfg.Policy.Plan(share, idr.Free, m.ticker, m.signal, 1, rules)
+	if why != "" {
+		return skip(why)
+	}
+	m.note = ""
+	o := store.EntryOrder{ClientID: newID("b"), Price: plan.Price, Qty: plan.Qty, Stop: plan.Stop,
+		Candle: m.signal.CandleTime, CreatedAt: e.now()}
 	prevBuy := p.LastBuy
-	p.LastBuy = e.now()
+	p.Entries, p.LastBuy = []store.EntryOrder{o}, e.now()
 	if err := e.save(); err != nil {
 		p.Entries, p.LastBuy = nil, prevBuy
 		return err
 	}
-	var errs []error
-	kept := p.Entries[:0]
-	for _, o := range p.Entries {
-		_, err := e.ex.Place(ctx, exchange.OrderRequest{ClientID: o.ClientID, Pair: pair, Side: exchange.Buy,
-			Type: exchange.Limit, Price: o.Price, Qty: o.Qty})
-		if err != nil {
-			errs = append(errs, fmt.Errorf("limit buy: %w", err))
-			if exchange.Rejected(err) {
-				continue
-			}
-		} else {
-			o.Accepted = true
-			e.say("%s: limit buy %.8f @ Rp%s (%s)", pair, o.Qty, price(o.Price), m.signal.Action)
+	_, err := e.ex.Place(ctx, exchange.OrderRequest{ClientID: o.ClientID, Pair: pair, Side: exchange.Buy,
+		Type: exchange.Limit, Price: o.Price, Qty: o.Qty})
+	if err != nil {
+		if exchange.Rejected(err) {
+			p.Entries = nil
 		}
-		kept = append(kept, o)
+		return errors.Join(fmt.Errorf("order beli: %w", err), e.save())
 	}
-	p.Entries = kept
-	return errors.Join(append(errs, e.save())...)
+	p.Entries[0].Accepted = true
+	e.say("%s: order beli %s maksimal Rp%s", pair, amount(o.Qty), price(o.Price))
+	// Order biasanya langsung terisi; catat sekarang agar stop segera aktif.
+	return errors.Join(e.save(), e.syncEntries(ctx, pair, rules))
 }
 
 func (e *Engine) syncEntries(ctx context.Context, pair string, rules exchange.Rules) error {
@@ -307,7 +357,11 @@ func (e *Engine) syncEntries(ctx context.Context, pair string, rules exchange.Ru
 			o.Accepted, changed = true, true
 		}
 		if filled := min(got.FilledQty, o.Qty); filled > o.FilledQty {
-			e.addFill(pair, filled-o.FilledQty, o.Price, rules.MakerFee)
+			paid := o.Price
+			if got.Price > 0 && got.Price < paid {
+				paid = got.Price
+			}
+			e.addFill(pair, o, filled-o.FilledQty, paid, rules.TakerFee)
 			o.FilledQty, changed = filled, true
 		}
 		if got.Status == exchange.Open {
@@ -329,23 +383,24 @@ func (e *Engine) notOpen(ctx context.Context, pair, clientID string) bool {
 	return err == nil && !slices.ContainsFunc(open, func(o exchange.Order) bool { return o.ClientID == clientID })
 }
 
-func (e *Engine) addFill(pair string, qty, limit, fee float64) {
+func (e *Engine) addFill(pair string, o store.EntryOrder, qty, paid, fee float64) {
 	p := e.st.Pairs[pair]
 	if p.Position == nil {
-		p.Position = &store.Position{OpenedAt: e.now()}
+		p.Position = &store.Position{OpenedAt: e.now(), Stop: o.Stop}
+		p.TrendOver = false
 	}
+	p.EnteredCandle = o.Candle
 	p.Position.Gross += qty
 	p.Position.Qty += qty * (1 - fee)
-	p.Position.Cost += qty * limit
-	tp, sl := e.cfg.Policy.Levels(p.Position.Entry())
-	e.say("%s: terbeli %.8f @ Rp%s. TP Rp%s, SL Rp%s", pair, qty, price(limit), price(tp), price(sl))
+	p.Position.Cost += qty * paid
+	e.say("%s: terbeli %s @ Rp%s, stop loss Rp%s", pair, amount(qty), price(paid), price(p.Position.Stop))
 }
 
 // cancelStale membatalkan order beli yang kedaluwarsa atau tidak lagi diinginkan.
 // Order baru dihapus dari state setelah bursa memastikan statusnya.
 func (e *Engine) cancelStale(ctx context.Context, pair string) error {
 	p := e.st.Pairs[pair]
-	all := e.mem[pair].signal.Action == strategy.StrongSell || e.db.Paused() || e.cfg.Policy.Halted(e.st.Day)
+	all := e.mem[pair].signal.Action == strategy.Sell || e.db.Paused() || e.cfg.Policy.Halted(e.st.Day)
 	return e.cancelEntries(ctx, pair, func(o store.EntryOrder) bool {
 		return all || e.now().Sub(o.CreatedAt) >= e.cfg.Policy.EntryTTL
 	}, p.Entries)
@@ -494,7 +549,7 @@ func (e *Engine) syncExit(ctx context.Context, pair string, rules exchange.Rules
 			share = 1
 		}
 		cost := pos.Cost * share
-		t.PnL = t.Exit*sold*(1-rules.TakerFee) - cost
+		t.PnL = t.Exit*sold*(1-rules.SellCost()) - cost
 		t.PnLPct = t.PnL / cost * 100
 		if err := e.db.AddTrade(t); err != nil {
 			return fmt.Errorf("mencatat trade: %w", err)
@@ -505,7 +560,7 @@ func (e *Engine) syncExit(ctx context.Context, pair string, rules exchange.Rules
 		} else {
 			pos.Qty, pos.Gross, pos.Cost = left, pos.Gross*(1-share), pos.Cost-cost
 		}
-		e.say("%s: terjual %.8f @ Rp%s (%s). Hasil Rp%s (%+.2f%%)", pair, sold, price(t.Exit), t.Reason, price(t.PnL), t.PnLPct)
+		e.say("%s: terjual %s @ Rp%s (%s). Hasil Rp%s (%+.2f%%)", pair, amount(sold), price(t.Exit), t.Reason, price(t.PnL), t.PnLPct)
 		if e.cfg.Policy.Halted(e.st.Day) {
 			e.say("Batas rugi harian tercapai; pembelian baru berhenti sampai besok")
 		}
@@ -542,6 +597,11 @@ func newID(side string) string {
 		panic(err) // tanpa sumber acak, ID order tidak bisa dijamin unik
 	}
 	return "sm-" + side + "-" + hex.EncodeToString(b[:])
+}
+
+// amount memformat jumlah koin tanpa nol di belakang.
+func amount(v float64) string {
+	return strconv.FormatFloat(math.Round(v*1e8)/1e8, 'f', -1, 64)
 }
 
 // price memformat rupiah dengan pemisah ribuan; koin murah menampilkan desimal.

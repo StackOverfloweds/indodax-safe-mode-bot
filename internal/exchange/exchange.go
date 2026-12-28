@@ -60,8 +60,12 @@ type Rules struct {
 	MinQty      float64
 	MakerFee    float64 // pecahan, 0.001 = 0,1%
 	TakerFee    float64
+	SellTax     float64 // pecahan nilai jual
 	Tradable    bool
 }
+
+// SellCost adalah total potongan saat menjual dengan market order.
+func (r Rules) SellCost() float64 { return r.TakerFee + r.SellTax }
 
 // OrderRequest selalu memakai jumlah koin. Market buy tidak didukung.
 type OrderRequest struct {

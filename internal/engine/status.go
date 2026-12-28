@@ -34,6 +34,7 @@ type PairStatus struct {
 	Position  *PositionStatus `json:"position"`
 	Entries   []EntryStatus   `json:"entries"`
 	Exiting   bool            `json:"exiting"`
+	Note      string          `json:"note"`       // alasan sinyal beli tidak dijalankan
 	UpdatedAt time.Time       `json:"updated_at"` // siklus sukses terakhir
 	Error     string          `json:"error"`
 }
@@ -42,7 +43,7 @@ type PositionStatus struct {
 	Qty        float64   `json:"qty"`
 	Entry      float64   `json:"entry"`
 	Cost       float64   `json:"cost"`
-	TakeProfit float64   `json:"take_profit"`
+	TakeProfit float64   `json:"take_profit"` // 0 = nonaktif
 	StopLoss   float64   `json:"stop_loss"`
 	PnL        float64   `json:"pnl"` // belum terealisasi, sebelum biaya jual
 	PnLPct     float64   `json:"pnl_pct"`
@@ -69,13 +70,12 @@ func (e *Engine) refreshSnapshot() {
 		p, m := e.st.Pairs[name], e.mem[name]
 		s := PairStatus{Pair: name, Last: m.ticker.Last, Bid: m.ticker.Bid, Ask: m.ticker.Ask,
 			High24h: m.ticker.High, Low24h: m.ticker.Low, Signal: m.signal, Entries: []EntryStatus{},
-			Exiting: p.Exit != nil, UpdatedAt: m.updated, Error: m.lastError}
+			Exiting: p.Exit != nil, Note: m.note, UpdatedAt: m.updated, Error: m.lastError}
 		for _, o := range p.Entries {
 			s.Entries = append(s.Entries, EntryStatus{o.Price, o.Qty, o.FilledQty, o.CreatedAt})
 		}
 		if pos := p.Position; pos != nil {
-			tp, sl := e.cfg.Policy.Levels(pos.Entry())
-			s.Position = &PositionStatus{Qty: pos.Qty, Entry: pos.Entry(), Cost: pos.Cost, TakeProfit: tp, StopLoss: sl, OpenedAt: pos.OpenedAt}
+			s.Position = &PositionStatus{Qty: pos.Qty, Entry: pos.Entry(), Cost: pos.Cost, TakeProfit: e.cfg.Policy.Target(pos.Entry()), StopLoss: pos.Stop, OpenedAt: pos.OpenedAt}
 			if m.ticker.Bid > 0 {
 				s.Position.PnL = pos.Qty*m.ticker.Bid - pos.Cost
 				s.Position.PnLPct = s.Position.PnL / pos.Cost * 100

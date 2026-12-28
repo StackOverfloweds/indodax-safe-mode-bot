@@ -20,6 +20,7 @@ type Position struct {
 	Qty      float64   `json:"qty"`   // setelah biaya beli
 	Gross    float64   `json:"gross"` // sebelum biaya beli
 	Cost     float64   `json:"cost"`  // IDR
+	Stop     float64   `json:"stop"`  // harga stop loss, tetap sejak dibeli
 	OpenedAt time.Time `json:"opened_at"`
 }
 
@@ -31,6 +32,8 @@ type EntryOrder struct {
 	ClientID  string    `json:"client_id"`
 	Price     float64   `json:"price"`
 	Qty       float64   `json:"qty"`
+	Stop      float64   `json:"stop"`
+	Candle    time.Time `json:"candle"` // candle yang memicu sinyal
 	FilledQty float64   `json:"filled_qty"`
 	CreatedAt time.Time `json:"created_at"`
 	// Accepted bernilai false selama belum ada kepastian order diterima bursa.
@@ -54,6 +57,12 @@ type Pair struct {
 	Exit     *ExitOrder   `json:"exit"`
 	LastBuy  time.Time    `json:"last_buy"`
 	LastSell time.Time    `json:"last_sell"`
+	// LastCandle adalah candle terakhir yang sudah dinilai, agar sinyal jual yang
+	// muncul saat bot mati tidak terlewat.
+	LastCandle time.Time `json:"last_candle"`
+	TrendOver  bool      `json:"trend_over"` // sinyal jual muncul selama posisi ini terbuka
+	// EnteredCandle mencegah membeli dua kali dari sinyal yang sama.
+	EnteredCandle time.Time `json:"entered_candle"`
 }
 
 type State struct {
@@ -105,7 +114,7 @@ func Open(dir, mode string) (*Store, State, error) {
 		st.Pairs = map[string]*Pair{}
 	}
 	for name, p := range st.Pairs {
-		if p == nil || (p.Position != nil && (p.Position.Qty <= 0 || p.Position.Gross <= 0 || p.Position.Cost <= 0)) {
+		if p == nil || (p.Position != nil && (p.Position.Qty <= 0 || p.Position.Gross <= 0 || p.Position.Cost <= 0 || p.Position.Stop <= 0)) {
 			return nil, st, fmt.Errorf("%s: data %s rusak", s.statePath, name)
 		}
 	}

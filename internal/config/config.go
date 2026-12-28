@@ -17,6 +17,9 @@ import (
 // LiveConfirmation harus diisi pada LIVE_CONFIRM agar bot boleh memasang order sungguhan.
 const LiveConfirmation = "SAYA_PAHAM_RISIKONYA"
 
+// DefaultPairs adalah sepuluh koin likuid yang dipakai saat menguji strategi.
+const DefaultPairs = "btc_idr,eth_idr,xrp_idr,doge_idr,bnb_idr,ada_idr,ltc_idr,sol_idr,trx_idr,link_idr"
+
 const minTokenLength = 24
 
 var pairPattern = regexp.MustCompile(`^[a-z0-9]+_idr$`)
@@ -34,14 +37,14 @@ type Config struct {
 	Timeframe    int // menit per candle
 	PollInterval time.Duration
 
-	TakeProfitPct  float64
-	StopLossPct    float64
+	TakeProfitPct  float64 // 0 = nonaktif
+	StopATR        float64 // jarak stop dalam kelipatan ATR
+	RiskPct        float64 // persen jatah modal yang hilang bila stop kena
 	MaxDailyLoss   float64 // persen dari modal, 0 = nonaktif
-	Modal          float64 // IDR per entry, 0 = seluruh saldo IDR
+	Modal          float64 // jatah IDR per pair, 0 = ekuitas dibagi rata
 	MaxPositionPct float64 // persen modal yang boleh dipakai per entry
 	MinModal       float64
-	SplitA         float64
-	SplitB         float64
+	SellTaxPct     float64 // PPh final atas nilai jual
 	BuyCooldown    time.Duration
 	SellCooldown   time.Duration
 	EntryTTL       time.Duration
@@ -108,18 +111,18 @@ func FromEnv(getenv func(string) string) (*Config, error) {
 		TapiURL:   r.str("INDODAX_TAPI_URL", "https://indodax.com/tapi"),
 		DataDir:   r.str("DATA_DIR", "data"),
 
-		Pairs:        r.list("TRADING_PAIRS", "btc_idr"),
-		Timeframe:    r.integer("TIMEFRAME_MINUTES", 15),
-		PollInterval: r.seconds("POLL_DELAY_SECONDS", 5),
+		Pairs:        r.list("TRADING_PAIRS", DefaultPairs),
+		Timeframe:    r.integer("TIMEFRAME_MINUTES", 240),
+		PollInterval: r.seconds("POLL_DELAY_SECONDS", 10),
 
-		TakeProfitPct:  r.float("TAKE_PROFIT_PERCENT", 7),
-		StopLossPct:    r.float("STOP_LOSS_PERCENT", 4),
+		TakeProfitPct:  r.float("TAKE_PROFIT_PERCENT", 0),
+		StopATR:        r.float("STOP_ATR", 5),
+		RiskPct:        r.float("RISK_PER_TRADE_PERCENT", 4),
 		MaxDailyLoss:   r.float("MAX_DAILY_LOSS_PERCENT", 5),
 		Modal:          r.float("MODAL_IDR", 0),
 		MaxPositionPct: r.float("MAX_POSITION_PERCENT", 100),
 		MinModal:       r.float("MIN_MODAL", 20000),
-		SplitA:         r.float("SPLIT_A_PERCENT", 60),
-		SplitB:         r.float("SPLIT_B_PERCENT", 40),
+		SellTaxPct:     r.float("SELL_TAX_PERCENT", 0.21),
 		BuyCooldown:    r.seconds("BUY_COOLDOWN_SECONDS", 120),
 		SellCooldown:   r.seconds("SELL_COOLDOWN_SECONDS", 120),
 		EntryTTL:       r.seconds("ENTRY_TTL_SECONDS", 900),
@@ -180,11 +183,14 @@ func (r *reader) check(c *Config) {
 	if c.BuyCooldown < 0 || c.SellCooldown < 0 || c.EntryTTL <= 0 {
 		r.fail("cooldown tidak boleh negatif dan ENTRY_TTL_SECONDS harus lebih dari 0")
 	}
-	if c.TakeProfitPct <= 0 {
-		r.fail("TAKE_PROFIT_PERCENT harus lebih dari 0")
+	if c.TakeProfitPct < 0 {
+		r.fail("TAKE_PROFIT_PERCENT tidak boleh negatif (0 = nonaktif)")
 	}
-	if c.StopLossPct <= 0 || c.StopLossPct >= 100 {
-		r.fail("STOP_LOSS_PERCENT harus di antara 0 dan 100")
+	if c.StopATR <= 0 || c.RiskPct <= 0 || c.RiskPct > 100 {
+		r.fail("STOP_ATR harus lebih dari 0 dan RISK_PER_TRADE_PERCENT di antara 0 dan 100")
+	}
+	if c.SellTaxPct < 0 || c.SellTaxPct > 10 {
+		r.fail("SELL_TAX_PERCENT harus 0 sampai 10")
 	}
 	if c.MaxDailyLoss < 0 || c.MaxDailyLoss > 100 {
 		r.fail("MAX_DAILY_LOSS_PERCENT harus 0 sampai 100")
@@ -194,9 +200,6 @@ func (r *reader) check(c *Config) {
 	}
 	if c.Modal < 0 || c.MinModal <= 0 || c.PaperBalance <= 0 {
 		r.fail("MODAL_IDR tidak boleh negatif; MIN_MODAL dan PAPER_BALANCE_IDR harus lebih dari 0")
-	}
-	if c.SplitA <= 0 || c.SplitB < 0 || math.Abs(c.SplitA+c.SplitB-100) > 1e-9 {
-		r.fail("SPLIT_A_PERCENT + SPLIT_B_PERCENT harus 100 dan SPLIT_A_PERCENT lebih dari 0")
 	}
 	if c.APIToken != "" && len(c.APIToken) < minTokenLength {
 		r.fail("API_TOKEN minimal %d karakter (contoh: openssl rand -hex 32)", minTokenLength)

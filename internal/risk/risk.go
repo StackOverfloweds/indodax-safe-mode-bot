@@ -9,27 +9,31 @@ import (
 	"safe-mode/internal/strategy"
 )
 
-// Jarak limit buy di bawah bid.
 const (
-	discountA = 0.001
-	discountB = 0.003
+	// entryCap: harga beli paling jauh di atas ask. Order limit setinggi ini langsung
+	// terisi, tetapi tidak mengejar harga bila antrean jual tipis.
+	entryCap = 0.003
+	// chaseATR: harga tidak dibeli lagi bila sudah lari sejauh ini dari candle sinyal.
+	chaseATR = 0.5
+	// maxStop: koin yang butuh stop lebih jauh dari ini terlalu bergejolak untuk dibeli.
+	maxStop = 0.5
 )
 
 type Policy struct {
-	TakeProfitPct, StopLossPct float64
-	MaxDailyLossPct            float64
-	Modal, MaxPositionPct      float64
-	MinModal                   float64
-	SplitA, SplitB             float64
-	BuyCooldown, SellCooldown  time.Duration
-	EntryTTL                   time.Duration
+	TakeProfitPct             float64 // 0 = nonaktif
+	StopATR                   float64
+	RiskPct                   float64
+	MaxDailyLossPct           float64
+	Modal, MaxPositionPct     float64
+	MinModal                  float64
+	BuyCooldown, SellCooldown time.Duration
+	EntryTTL                  time.Duration
 }
 
 func FromConfig(c *config.Config) Policy {
 	return Policy{
-		TakeProfitPct: c.TakeProfitPct, StopLossPct: c.StopLossPct, MaxDailyLossPct: c.MaxDailyLoss,
+		TakeProfitPct: c.TakeProfitPct, StopATR: c.StopATR, RiskPct: c.RiskPct, MaxDailyLossPct: c.MaxDailyLoss,
 		Modal: c.Modal, MaxPositionPct: c.MaxPositionPct, MinModal: c.MinModal,
-		SplitA: c.SplitA, SplitB: c.SplitB,
 		BuyCooldown: c.BuyCooldown, SellCooldown: c.SellCooldown, EntryTTL: c.EntryTTL,
 	}
 }
@@ -40,65 +44,67 @@ const (
 	None       Reason = ""
 	TakeProfit Reason = "take_profit"
 	StopLoss   Reason = "stop_loss"
-	SmartExit  Reason = "smart_exit"
+	TrendExit  Reason = "trend_exit"
 )
 
-// Levels mengembalikan harga TP dan SL untuk harga beli rata-rata entry.
-func (p Policy) Levels(entry float64) (tp, sl float64) {
-	return entry * (1 + p.TakeProfitPct/100), entry * (1 - p.StopLossPct/100)
+// Target mengembalikan harga take profit, atau 0 bila nonaktif.
+func (p Policy) Target(entry float64) float64 {
+	if p.TakeProfitPct <= 0 {
+		return 0
+	}
+	return entry * (1 + p.TakeProfitPct/100)
 }
 
 // Exit memutuskan apakah posisi harus dijual pada harga bid. Cooldown sengaja
 // tidak berlaku di sini: stop loss tidak boleh tertunda.
-func (p Policy) Exit(entry, bid float64, s strategy.Signal) Reason {
+func (p Policy) Exit(entry, stop, bid float64, s strategy.Signal) Reason {
 	if !exchange.Positive(entry) || !exchange.Positive(bid) {
 		return None
 	}
-	tp, sl := p.Levels(entry)
+	tp := p.Target(entry)
 	switch {
-	case bid <= sl:
+	case bid <= stop:
 		return StopLoss
-	case bid >= tp:
+	case tp > 0 && bid >= tp:
 		return TakeProfit
-	case s.Action == strategy.StrongSell && bid < entry:
-		return SmartExit
+	case s.Ready && s.Action == strategy.Sell:
+		return TrendExit
 	}
 	return None
 }
 
-// Leg adalah satu limit buy.
-type Leg struct {
-	Price, Qty float64
+// Order adalah rencana satu pembelian.
+type Order struct {
+	Price, Qty, Stop float64
 }
 
-// Plan membagi modal menjadi limit buy yang sah menurut aturan pair. Bagian B yang
-// lebih kecil dari minimum digabung ke A. Hasil kosong berarti modal tidak cukup.
-func (p Policy) Plan(freeIDR, bid float64, r exchange.Rules) []Leg {
-	budget := freeIDR
+// Plan menghitung pembelian sehingga kerugian bila stop kena sekitar RiskPct dari jatah
+// modal pair. scale (0-1) mengecilkan posisi. Alasan diisi bila tidak ada yang dibeli.
+func (p Policy) Plan(share, free float64, t exchange.Ticker, s strategy.Signal, scale float64, r exchange.Rules) (Order, string) {
+	if !exchange.Positive(t.Ask) || !exchange.Positive(s.ATR) || !(scale > 0) {
+		return Order{}, "data harga atau ukuran posisi tidak valid"
+	}
+	if t.Ask > s.Close+chaseATR*s.ATR {
+		return Order{}, "harga sudah terlalu jauh dari titik sinyal"
+	}
+	dist := p.StopATR * s.ATR / t.Ask
+	if dist >= maxStop {
+		return Order{}, "koin terlalu bergejolak"
+	}
+	budget := share
 	if p.Modal > 0 {
-		budget = min(budget, p.Modal)
+		budget = p.Modal
 	}
-	budget *= p.MaxPositionPct / 100
-	minimum := max(p.MinModal, r.MinNotional)
-	if !exchange.Positive(bid) || budget < minimum {
-		return nil
+	budget = min(budget*p.MaxPositionPct/100*min(1, p.RiskPct/100/dist)*min(1, scale), free)
+	price := r.FloorPrice(t.Ask * (1 + entryCap))
+	if price < t.Ask {
+		price = t.Ask // kelipatan harga lebih besar dari entryCap
 	}
-	a, b := budget*p.SplitA/100, budget*p.SplitB/100
-	if a < minimum || b < minimum {
-		a, b = budget, 0
+	qty := r.FloorQty(budget / price)
+	if budget < max(p.MinModal, r.MinNotional) || qty < r.MinQty || qty*price < r.MinNotional {
+		return Order{}, "ukuran posisi di bawah minimum"
 	}
-	var legs []Leg
-	for _, l := range []struct{ idr, discount float64 }{{a, discountA}, {b, discountB}} {
-		price := r.FloorPrice(bid * (1 - l.discount))
-		if l.idr == 0 || price <= 0 {
-			continue
-		}
-		qty := r.FloorQty(l.idr / price)
-		if qty >= r.MinQty && qty*price >= r.MinNotional {
-			legs = append(legs, Leg{price, qty})
-		}
-	}
-	return legs
+	return Order{Price: price, Qty: qty, Stop: t.Ask * (1 - dist)}, ""
 }
 
 // CooledDown memeriksa jeda sejak beli dan jual terakhir. Hanya berlaku untuk entry.

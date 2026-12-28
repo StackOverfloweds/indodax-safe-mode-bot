@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"safe-mode/internal/advisor"
 	"safe-mode/internal/engine"
 	"safe-mode/internal/exchange"
 	"safe-mode/internal/store"
@@ -131,7 +132,7 @@ func TestOpenAPIMatchesTypes(t *testing.T) {
 	}
 	ps := reflect.TypeOf(engine.PairStatus{})
 	for name, typ := range map[string]reflect.Type{
-		"Status": st, "Day": field(st, "Day"), "PairStatus": ps, "Signal": field(ps, "Signal"),
+		"Status": st, "Day": field(st, "Day"), "PairStatus": ps, "Signal": field(ps, "Signal"), "Advice": reflect.TypeOf(advisor.Advice{}),
 		"Position": reflect.TypeOf(engine.PositionStatus{}), "Entry": reflect.TypeOf(engine.EntryStatus{}),
 		"Candle": reflect.TypeOf(candle{}), "TradeList": reflect.TypeOf(tradeList{}), "Trade": reflect.TypeOf(store.Trade{}),
 	} {

@@ -3,11 +3,13 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"safe-mode/internal/advisor"
 	"safe-mode/internal/exchange"
 	"safe-mode/internal/exchange/paper"
 	"safe-mode/internal/risk"
@@ -23,33 +25,44 @@ type market struct {
 	bid    float64
 	tf     time.Duration
 	now    *time.Time
-	broken bool // hanya candle yang gagal
+	at     time.Time // waktu harga; nol = tidak dilaporkan
+	broken bool      // hanya candle yang gagal
+	calls  int       // jumlah permintaan candle
 }
 
 func (m *market) Ticker(context.Context, string) (exchange.Ticker, error) {
-	return exchange.Ticker{Last: m.bid, Bid: m.bid, Ask: m.bid + 1, High: m.bid * 1.1, Low: m.bid * 0.9}, nil
+	return exchange.Ticker{Time: m.at, Last: m.bid, Bid: m.bid, Ask: m.bid + 1, High: m.bid * 1.1, Low: m.bid * 0.9}, nil
 }
 func (m *market) Candles(context.Context, string, int, int) ([]exchange.Candle, error) {
+	m.calls++
 	if m.broken {
 		return nil, errNet
 	}
-	return []exchange.Candle{{Time: m.now.Truncate(m.tf).Add(-m.tf), Close: m.bid}}, nil
+	var cs []exchange.Candle
+	for i := 4; i >= 1; i-- {
+		cs = append(cs, exchange.Candle{Time: m.now.Truncate(m.tf).Add(-m.tf * time.Duration(i)), Close: m.bid})
+	}
+	return cs, nil
 }
 func (m *market) Rules(context.Context, string) (exchange.Rules, error) {
 	return exchange.Rules{Pair: pair, PriceTick: 1, QtyStep: 1e-8, MinNotional: 10000, MinQty: 1e-6,
-		MakerFee: 0.001, TakerFee: 0.002, Tradable: true}, nil
+		MakerFee: 0.001, TakerFee: 0.002, SellTax: 0.0021, Tradable: true}, nil
 }
 
 // faulty menyisipkan gangguan di depan bursa simulasi.
 type faulty struct {
 	*paper.Exchange
-	down      bool   // semua panggilan privat gagal
-	placeLost bool   // order tidak sampai, jawaban juga tidak
-	replyLost bool   // order masuk, tetapi jawabannya hilang
-	lookup    error  // jawaban paksa untuk OrderByClientID
-	reject    error  // penolakan paksa untuk Place
-	hide      string // "nol": saldo btc 0, "hilang": btc tidak ada di jawaban
-	sells     int    // market sell yang benar-benar diterima
+	down      bool    // semua panggilan privat gagal
+	placeLost bool    // order tidak sampai, jawaban juga tidak
+	replyLost bool    // order masuk, tetapi jawabannya hilang
+	lookup    error   // jawaban paksa untuk OrderByClientID
+	reject    error   // penolakan paksa untuk Place
+	hide      string  // "nol": saldo btc 0, "hilang": btc tidak ada di jawaban
+	rest      bool    // order beli mengantre jauh di bawah harga, tidak langsung terisi
+	partial   bool    // order beli hanya terisi separuh, sisanya mengantre
+	halfID    string  // order separuh yang masih terbuka
+	halfQty   float64 // jumlah penuh order separuh
+	sells     int     // market sell yang benar-benar diterima
 }
 
 func (f *faulty) Balances(ctx context.Context) (map[string]exchange.Balance, error) {
@@ -72,11 +85,19 @@ func (f *faulty) OrderByClientID(ctx context.Context, p, id string) (exchange.Or
 	if f.lookup != nil {
 		return exchange.Order{}, f.lookup
 	}
-	return f.Exchange.OrderByClientID(ctx, p, id)
+	o, err := f.Exchange.OrderByClientID(ctx, p, id)
+	if err == nil && id == f.halfID {
+		o.Qty, o.Status = f.halfQty, exchange.Open
+	}
+	return o, err
 }
 func (f *faulty) Cancel(ctx context.Context, p, id string) error {
 	if f.down {
 		return errNet
+	}
+	if id == f.halfID {
+		f.halfID = ""
+		return nil
 	}
 	return f.Exchange.Cancel(ctx, p, id)
 }
@@ -86,6 +107,13 @@ func (f *faulty) Place(ctx context.Context, q exchange.OrderRequest) (string, er
 	}
 	if f.reject != nil {
 		return "", f.reject
+	}
+	if q.Side == exchange.Buy && f.rest {
+		q.Price = math.Floor(q.Price * 0.99)
+	}
+	if q.Side == exchange.Buy && f.partial {
+		f.halfID, f.halfQty = q.ClientID, q.Qty
+		q.Qty = math.Floor(q.Qty/2*1e8) / 1e8
 	}
 	id, err := f.Exchange.Place(ctx, q)
 	if err == nil && q.Side == exchange.Sell {
@@ -108,7 +136,7 @@ type rig struct {
 }
 
 func newRig(t *testing.T) *rig {
-	r := &rig{t: t, dir: t.TempDir(), now: time.Date(2026, 12, 28, 3, 0, 0, 0, time.UTC), action: strategy.StrongBuy}
+	r := &rig{t: t, dir: t.TempDir(), now: time.Date(2026, 12, 28, 3, 0, 0, 0, time.UTC), action: strategy.Buy}
 	r.mkt = &market{bid: 1_000_000, tf: 15 * time.Minute, now: &r.now}
 	r.restart()
 	return r
@@ -127,14 +155,16 @@ func (r *rig) restart() {
 	}
 	r.ex = &faulty{Exchange: px}
 	r.e, err = New(Config{Mode: "paper", Pairs: []string{pair}, Timeframe: 15, Interval: time.Second,
-		Policy: risk.Policy{TakeProfitPct: 7, StopLossPct: 4, MaxDailyLossPct: 5, MaxPositionPct: 100, MinModal: 20000,
-			SplitA: 60, SplitB: 40, BuyCooldown: 2 * time.Minute, SellCooldown: 2 * time.Minute, EntryTTL: 15 * time.Minute}}, r.ex, db, st, nil)
+		Policy: risk.Policy{TakeProfitPct: 7, StopATR: 5, RiskPct: 4, MaxDailyLossPct: 5, MaxPositionPct: 100, MinModal: 20000,
+			BuyCooldown: 2 * time.Minute, SellCooldown: 2 * time.Minute, EntryTTL: 15 * time.Minute}}, r.ex, db, st, nil)
 	if err != nil {
 		r.t.Fatal(err)
 	}
 	r.e.now = func() time.Time { return r.now }
-	r.e.evaluate = func([]exchange.Candle) strategy.Signal {
-		return strategy.Signal{Ready: true, Action: r.action}
+	// ATR 1% -> stop 5% di bawah harga beli, posisi 80% dari modal.
+	r.e.evaluate = func(cs []exchange.Candle) strategy.Signal {
+		c := cs[len(cs)-1]
+		return strategy.Signal{Ready: true, Action: r.action, CandleTime: c.Time, Close: c.Close, ATR: c.Close / 100}
 	}
 }
 
@@ -142,7 +172,7 @@ func (r *rig) restart() {
 func (r *rig) step(bid float64) {
 	r.now = r.now.Add(5 * time.Second)
 	r.mkt.bid = bid
-	r.e.mem[pair].candles = nil
+	r.e.mem[pair].candles, r.e.mem[pair].nextFetch = nil, time.Time{}
 	r.e.Step(context.Background())
 }
 
@@ -155,19 +185,18 @@ func (r *rig) wantPosition(want bool) {
 	}
 }
 
-// buy membuka posisi penuh (kedua limit terisi, rata-rata sekitar 998.200).
+// nextCandle memajukan waktu ke candle berikutnya.
+func (r *rig) nextCandle() { r.now = r.now.Add(r.mkt.tf) }
+
+// buy membuka posisi di sekitar 1.000.000 dengan stop 950.000.
 func (r *rig) buy() {
 	r.t.Helper()
 	r.step(1_000_000)
-	if n := len(r.status().Entries); n != 2 {
-		r.t.Fatalf("mau 2 limit buy, dapat %d (%s)", n, r.status().Error)
+	r.wantPosition(true)
+	if n := len(r.status().Entries); n != 0 {
+		r.t.Fatalf("%d order terisi masih tercatat terbuka", n)
 	}
 	r.action = strategy.Wait
-	r.step(990_000)
-	r.wantPosition(true)
-	if len(r.status().Entries) != 0 {
-		r.t.Fatal("order terisi masih tercatat terbuka")
-	}
 }
 
 func (r *rig) wantTrade(why risk.Reason) store.Trade {
@@ -187,7 +216,7 @@ func TestTakeProfitCycle(t *testing.T) {
 	r.buy()
 	r.step(1_060_000)
 	r.wantPosition(true)
-	r.step(1_070_000)
+	r.step(1_071_000)
 	r.wantPosition(false)
 	tr := r.wantTrade(risk.TakeProfit)
 	bal, _ := r.ex.Balances(context.Background())
@@ -202,9 +231,9 @@ func TestTakeProfitCycle(t *testing.T) {
 func TestStopLossOnlyAtLimit(t *testing.T) {
 	r := newRig(t)
 	r.buy()
-	r.step(965_000) // sekitar -3,3%
+	r.step(951_000)
 	r.wantPosition(true)
-	r.step(958_000) // sekitar -4,03%
+	r.step(949_000)
 	r.wantPosition(false)
 	r.wantTrade(risk.StopLoss)
 }
@@ -215,14 +244,14 @@ func TestAPIFailureKeepsPosition(t *testing.T) {
 	before := *r.status().Position
 	r.ex.down = true
 	for range 5 {
-		r.step(990_000)
+		r.step(1_000_000)
 	}
 	r.wantPosition(true)
 	if r.status().Error == "" {
 		t.Error("kegagalan harus terlihat di status")
 	}
 	r.ex.down = false
-	r.step(990_000)
+	r.step(1_000_000)
 	if after := *r.status().Position; after != before {
 		t.Errorf("posisi berubah: %+v -> %+v", before, after)
 	}
@@ -235,7 +264,7 @@ func TestStopLossWorksWithoutCandles(t *testing.T) {
 	r := newRig(t)
 	r.buy()
 	r.mkt.broken = true
-	r.step(950_000)
+	r.step(940_000)
 	r.wantPosition(false)
 	r.wantTrade(risk.StopLoss)
 }
@@ -244,9 +273,9 @@ func TestSellReplyLost(t *testing.T) {
 	r := newRig(t)
 	r.buy()
 	r.ex.replyLost = true
-	r.step(950_000)
+	r.step(940_000)
 	r.ex.replyLost = false
-	r.step(950_000)
+	r.step(940_000)
 	r.wantPosition(false)
 	r.wantTrade(risk.StopLoss)
 }
@@ -255,10 +284,10 @@ func TestSellNeverArrived(t *testing.T) {
 	r := newRig(t)
 	r.buy()
 	r.ex.placeLost = true
-	r.step(950_000)
+	r.step(940_000)
 	r.wantPosition(true)
 	r.ex.placeLost = false
-	r.step(950_000)
+	r.step(940_000)
 	r.wantPosition(false)
 	r.wantTrade(risk.StopLoss)
 }
@@ -267,10 +296,10 @@ func TestRestartDuringSell(t *testing.T) {
 	r := newRig(t)
 	r.buy()
 	r.ex.replyLost = true
-	r.step(950_000)
+	r.step(940_000)
 	r.restart()
 	r.action = strategy.Wait
-	r.step(950_000)
+	r.step(940_000)
 	r.wantPosition(false)
 	r.wantTrade(risk.StopLoss)
 	if r.ex.sells != 0 {
@@ -282,12 +311,13 @@ func TestBuyReplyLostIsNotDuplicated(t *testing.T) {
 	r := newRig(t)
 	r.ex.replyLost = true
 	r.step(1_000_000)
-	r.ex.replyLost = false
 	r.restart()
 	r.step(1_000_000)
-	open, _ := r.ex.OpenOrders(context.Background(), pair)
-	if len(open) != 2 || len(r.status().Entries) != 2 {
-		t.Errorf("order di bursa %d, tercatat %d, mau 2", len(open), len(r.status().Entries))
+	r.step(1_000_000)
+	bal, _ := r.ex.Balances(context.Background())
+	pos := r.status().Position
+	if pos == nil || math.Abs(bal["btc"].Free-pos.Qty) > 1e-6 || pos.Qty > 0.81 {
+		t.Errorf("posisi %+v, wallet %+v", pos, bal["btc"])
 	}
 }
 
@@ -307,18 +337,114 @@ func TestBuyNeverArrivedIsDropped(t *testing.T) {
 
 func TestPartialFillThenExit(t *testing.T) {
 	r := newRig(t)
+	r.ex.partial = true
 	r.step(1_000_000)
-	r.action = strategy.Wait
-	r.step(998_000) // hanya limit A (999.000) yang terisi
-	if s := r.status(); s.Position == nil || len(s.Entries) != 1 {
+	if s := r.status(); s.Position == nil || len(s.Entries) != 1 || s.Position.StopLoss < 940_000 {
 		t.Fatalf("%+v", s)
 	}
-	r.action = strategy.StrongSell
+	r.action = strategy.Sell
 	r.step(998_000)
 	r.wantPosition(false)
-	r.wantTrade(risk.SmartExit)
-	if bal, _ := r.ex.Balances(context.Background()); bal["idr"].Held > 1e-6 || len(r.status().Entries) != 0 {
-		t.Errorf("limit B masih terbuka: %+v", bal["idr"])
+	r.wantTrade(risk.TrendExit)
+	if r.ex.halfID != "" {
+		t.Error("sisa order beli tidak dibatalkan")
+	}
+}
+
+type fakeAdvisor struct {
+	scale float64
+	err   error
+	calls int
+}
+
+func (f *fakeAdvisor) Advise(_ context.Context, cs []exchange.Candle) (advisor.Advice, error) {
+	f.calls++
+	return advisor.Advice{CandleTime: cs[len(cs)-1].Time, Scale: f.scale}, f.err
+}
+
+func TestAdviceScalesPosition(t *testing.T) {
+	qty := func(sizing bool, a *fakeAdvisor) float64 {
+		r := newRig(t)
+		r.e.cfg.Advisor, r.e.cfg.Sizing = a, sizing
+		r.buy()
+		for range 3 {
+			r.step(1_000_000)
+		}
+		if a.calls != 1 {
+			t.Errorf("prediksi diminta %d kali untuk satu candle", a.calls)
+		}
+		return r.status().Position.Qty
+	}
+	full := qty(false, &fakeAdvisor{scale: 0.5})
+	if half := qty(true, &fakeAdvisor{scale: 0.5}); math.Abs(half/full-0.5) > 0.01 {
+		t.Errorf("ukuran %.4f dari %.4f", half, full)
+	}
+	if down := qty(true, &fakeAdvisor{err: errors.New("mati")}); down != full {
+		t.Errorf("layanan mati mengubah ukuran: %.4f, mau %.4f", down, full)
+	}
+}
+
+func TestStopLossWorksWithoutAdvisor(t *testing.T) {
+	r := newRig(t)
+	r.e.cfg.Advisor, r.e.cfg.Sizing = &fakeAdvisor{err: errors.New("mati")}, true
+	r.buy()
+	r.step(940_000)
+	r.wantPosition(false)
+	r.wantTrade(risk.StopLoss)
+}
+
+func TestOneEntryPerSignal(t *testing.T) {
+	r := newRig(t)
+	r.buy()
+	r.step(949_000)
+	r.wantPosition(false)
+	r.action = strategy.Buy
+	r.now = r.now.Add(3 * time.Minute) // cooldown lewat, candle masih sama
+	r.step(949_000)
+	r.wantPosition(false)
+	r.nextCandle()
+	r.step(949_000)
+	r.wantPosition(true)
+}
+
+// Sinyal jual muncul saat bot mati, lalu harga kembali tenang sebelum bot hidup.
+func TestMissedSellSignalIsHonored(t *testing.T) {
+	r := newRig(t)
+	r.buy()
+	r.restart()
+	r.now = r.now.Add(3 * r.mkt.tf)
+	sellAt := r.now.Truncate(r.mkt.tf).Add(-2 * r.mkt.tf)
+	r.e.evaluate = func(cs []exchange.Candle) strategy.Signal {
+		c := cs[len(cs)-1]
+		s := strategy.Signal{Ready: true, Action: strategy.Wait, CandleTime: c.Time, Close: c.Close, ATR: 1}
+		if c.Time.Equal(sellAt) {
+			s.Action = strategy.Sell
+		}
+		return s
+	}
+	r.e.Step(context.Background())
+	r.wantPosition(false)
+	r.wantTrade(risk.TrendExit)
+}
+
+func TestCandleRequestsAreSparse(t *testing.T) {
+	r := newRig(t)
+	r.action = strategy.Wait
+	for range 50 {
+		r.now = r.now.Add(5 * time.Second)
+		r.e.Step(context.Background())
+	}
+	if r.mkt.calls != 1 {
+		t.Errorf("candle diminta %d kali dalam satu candle", r.mkt.calls)
+	}
+	r.mkt.broken = true
+	r.nextCandle()
+	for range 12 { // satu menit gagal terus
+		r.now = r.now.Add(5 * time.Second)
+		r.e.Step(context.Background())
+	}
+	if n := r.mkt.calls - 1; n > 3 {
+		t.Errorf("%d percobaan dalam satu menit", n)
 	}
 }
 
@@ -331,12 +457,12 @@ func TestUserCoinsAreNeverTouched(t *testing.T) {
 	}
 	bal, _ := r.ex.Balances(ctx)
 	own := bal["btc"].Free
-	r.action = strategy.StrongSell
+	r.action = strategy.Sell
 	r.step(1_000_000)
 	r.wantPosition(false)
-	r.action = strategy.StrongBuy
+	r.action = strategy.Buy
 	r.buy()
-	r.step(950_000)
+	r.step(940_000)
 	r.wantPosition(false)
 	bal, _ = r.ex.Balances(ctx)
 	if left := bal["btc"].Free; left < own-1e-9 || left > own+1e-6 {
@@ -346,9 +472,13 @@ func TestUserCoinsAreNeverTouched(t *testing.T) {
 
 func TestEntryExpiresAndCooldown(t *testing.T) {
 	r := newRig(t)
+	r.ex.rest = true
 	r.step(1_000_000)
-	r.now = r.now.Add(15 * time.Minute)
+	if len(r.status().Entries) != 1 {
+		t.Fatal("order seharusnya mengantre")
+	}
 	r.action = strategy.Wait
+	r.now = r.now.Add(15 * time.Minute)
 	r.step(1_000_000)
 	r.step(1_000_000)
 	if len(r.status().Entries) != 0 {
@@ -356,18 +486,20 @@ func TestEntryExpiresAndCooldown(t *testing.T) {
 	}
 
 	r = newRig(t)
+	r.now = r.now.Add(r.mkt.tf - 20*time.Second) // sesaat sebelum candle berganti
 	r.buy()
-	r.step(958_000)
-	r.action = strategy.StrongBuy
-	r.step(958_000)
-	if len(r.status().Entries) != 0 {
-		t.Error("membeli saat cooldown")
+	r.step(945_000)
+	r.wantPosition(false)
+	r.now = r.now.Add(time.Minute) // candle baru, masih cooldown
+	r.action = strategy.Buy
+	r.step(945_000)
+	r.wantPosition(false)
+	if r.status().Note != "cooldown" {
+		t.Errorf("catatan: %q", r.status().Note)
 	}
 	r.now = r.now.Add(2 * time.Minute)
-	r.step(958_000)
-	if len(r.status().Entries) != 2 {
-		t.Errorf("harus membeli lagi setelah cooldown: %s", r.status().Error)
-	}
+	r.step(945_000)
+	r.wantPosition(true)
 }
 
 func TestPauseBlocksEntryButNotStopLoss(t *testing.T) {
@@ -376,9 +508,7 @@ func TestPauseBlocksEntryButNotStopLoss(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.step(1_000_000)
-	if len(r.status().Entries) != 0 {
-		t.Fatal("membeli saat dijeda")
-	}
+	r.wantPosition(false)
 	r.e.SetPaused(false)
 	r.buy()
 	r.e.SetPaused(true)
@@ -387,24 +517,24 @@ func TestPauseBlocksEntryButNotStopLoss(t *testing.T) {
 		t.Error("jeda hilang setelah restart")
 	}
 	r.action = strategy.Wait
-	r.step(950_000)
+	r.step(940_000)
 	r.wantPosition(false)
 }
 
 func TestDailyLossStopsEntries(t *testing.T) {
 	r := newRig(t)
 	r.buy()
-	r.step(930_000) // rugi sekitar 7% dari modal
+	r.step(910_000) // rugi sekitar 7% dari modal
 	r.wantPosition(false)
-	r.action = strategy.StrongBuy
+	r.action = strategy.Buy
 	r.now = r.now.Add(time.Hour)
-	r.step(930_000)
-	if !r.e.Status().Halted || len(r.status().Entries) != 0 {
+	r.step(910_000)
+	if !r.e.Status().Halted || r.status().Position != nil {
 		t.Error("harus berhenti membeli setelah batas rugi harian")
 	}
 	r.now = r.now.Add(24 * time.Hour)
-	r.step(930_000)
-	if r.e.Status().Halted || len(r.status().Entries) != 2 {
+	r.step(910_000)
+	if r.e.Status().Halted || r.status().Position == nil {
 		t.Error("harus kembali normal keesokan harinya")
 	}
 }
@@ -421,11 +551,12 @@ func TestPriceSpikeNeedsConfirmation(t *testing.T) {
 
 func TestShutdownCancelsEntries(t *testing.T) {
 	r := newRig(t)
+	r.ex.rest = true
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { r.e.Run(ctx); close(done) }()
 	deadline := time.Now().Add(5 * time.Second)
-	for len(r.status().Entries) != 2 {
+	for len(r.status().Entries) != 1 {
 		if time.Now().After(deadline) {
 			t.Fatal("order beli tidak pernah dipasang")
 		}
@@ -460,7 +591,7 @@ func TestPriceFormat(t *testing.T) {
 
 func TestAmbiguousLookupNeverDropsEntry(t *testing.T) {
 	r := newRig(t)
-	r.ex.replyLost = true
+	r.ex.replyLost, r.ex.rest = true, true
 	r.step(1_000_000)
 	r.ex.replyLost = false
 	for _, msg := range []string{"Invalid credentials", "too many requests", "kalimat tak dikenal"} {
@@ -474,8 +605,8 @@ func TestAmbiguousLookupNeverDropsEntry(t *testing.T) {
 	for range maxMisses + 2 {
 		r.step(1_000_000)
 	}
-	if n := len(r.status().Entries); n != 2 {
-		t.Errorf("tersisa %d order tercatat, mau 2", n)
+	if n := len(r.status().Entries); n != 1 {
+		t.Errorf("tersisa %d order tercatat, mau 1", n)
 	}
 }
 
@@ -483,16 +614,16 @@ func TestSellResentDespiteUnknownRejection(t *testing.T) {
 	r := newRig(t)
 	r.buy()
 	r.ex.placeLost = true
-	r.step(950_000)
+	r.step(940_000)
 	r.ex.placeLost = false
 	r.ex.lookup = &exchange.APIError{Message: "kalimat tak dikenal"}
-	r.step(950_000)
-	r.step(950_000)
+	r.step(940_000)
+	r.step(940_000)
 	if r.ex.sells != 1 {
 		t.Errorf("market sell diterima %d kali, mau 1", r.ex.sells)
 	}
 	r.ex.lookup = nil
-	r.step(950_000)
+	r.step(940_000)
 	r.wantPosition(false)
 	r.wantTrade(risk.StopLoss)
 }
@@ -502,14 +633,14 @@ func TestMissingCoinNeedsConfirmation(t *testing.T) {
 	r.buy()
 	r.ex.hide = "hilang"
 	for range maxMissing + 2 {
-		r.step(950_000)
+		r.step(940_000)
 	}
 	r.wantPosition(true)
 	r.ex.hide = "nol"
-	r.step(950_000)
+	r.step(940_000)
 	r.wantPosition(true)
-	r.step(950_000)
-	r.step(950_000)
+	r.step(940_000)
+	r.step(940_000)
 	r.wantPosition(false)
 	if len(r.e.Trades()) != 0 || r.ex.sells != 0 {
 		t.Error("tidak boleh ada penjualan yang dicatat")
@@ -518,6 +649,7 @@ func TestMissingCoinNeedsConfirmation(t *testing.T) {
 
 func TestHaltCancelsPendingEntries(t *testing.T) {
 	r := newRig(t)
+	r.ex.rest = true
 	r.step(1_000_000)
 	r.e.st.Day.Realized = -r.e.st.Day.StartEquity // rugi dari pair lain
 	r.step(1_000_000)
@@ -532,19 +664,19 @@ func TestLateSellReportIsNotForgotten(t *testing.T) {
 	r := newRig(t)
 	r.buy()
 	r.ex.replyLost = true
-	r.step(950_000)
+	r.step(940_000)
 	r.ex.replyLost = false
 	id := r.e.st.Pairs[pair].Exit.ClientID
 	r.ex.lookup = &exchange.APIError{Message: "Order not found"}
 	r.ex.reject = &exchange.APIError{Message: "Insufficient balance."}
 	for range maxMisses - 1 {
-		r.step(950_000)
+		r.step(940_000)
 	}
 	if x := r.e.st.Pairs[pair].Exit; x == nil || x.ClientID != id {
 		t.Fatalf("order jual dilupakan: %+v", x)
 	}
 	r.ex.lookup, r.ex.reject = nil, nil
-	r.step(950_000)
+	r.step(940_000)
 	r.wantPosition(false)
 	r.wantTrade(risk.StopLoss)
 }
@@ -554,14 +686,51 @@ func TestRejectedResendEventuallyRetries(t *testing.T) {
 	r := newRig(t)
 	r.buy()
 	r.ex.placeLost = true
-	r.step(950_000)
+	r.step(940_000)
 	r.ex.placeLost = false
 	r.ex.reject = &exchange.APIError{Message: "Insufficient balance."}
 	for range maxMisses {
-		r.step(950_000)
+		r.step(940_000)
 	}
 	r.ex.reject = nil
-	r.step(950_000)
+	r.step(940_000)
 	r.wantPosition(false)
 	r.wantTrade(risk.StopLoss)
+}
+
+type inbox struct{ msgs []string }
+
+func (b *inbox) Notify(m string) { b.msgs = append(b.msgs, m) }
+
+func TestBlockedIPAlertsOnce(t *testing.T) {
+	r := newRig(t)
+	r.buy()
+	box := &inbox{}
+	r.e.notifier = box
+	err := fmt.Errorf("ticker: %w", &exchange.BlockedError{Until: time.Now().Add(time.Hour)})
+	for range 30 {
+		r.e.report(pair, err)
+	}
+	if len(box.msgs) != 1 || r.status().Error == "" {
+		t.Errorf("%d pemberitahuan: %q", len(box.msgs), box.msgs)
+	}
+	r.step(1_000_000)
+	r.wantPosition(true)
+	if len(box.msgs) != 2 {
+		t.Errorf("akhir blokir tidak diberitahukan: %q", box.msgs)
+	}
+}
+
+// Harga dari cache yang sama tidak boleh dihitung sebagai konfirmasi lonjakan.
+func TestSpikeNeedsNewPrice(t *testing.T) {
+	r := newRig(t)
+	r.buy()
+	r.mkt.at = time.Unix(100, 0)
+	for range 3 {
+		r.step(500_000)
+	}
+	r.wantPosition(true)
+	r.mkt.at = time.Unix(110, 0)
+	r.step(500_000)
+	r.wantPosition(false)
 }

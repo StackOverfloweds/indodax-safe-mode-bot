@@ -60,8 +60,12 @@ type Rules struct {
 	MinQty      float64
 	MakerFee    float64 // pecahan, 0.001 = 0,1%
 	TakerFee    float64
+	SellTax     float64 // pecahan nilai jual
 	Tradable    bool
 }
+
+// SellCost adalah total potongan saat menjual dengan market order.
+func (r Rules) SellCost() float64 { return r.TakerFee + r.SellTax }
 
 // OrderRequest selalu memakai jumlah koin. Market buy tidak didukung.
 type OrderRequest struct {
@@ -112,6 +116,13 @@ func (e *APIError) Error() string {
 		return "bursa menolak: " + e.Message
 	}
 	return fmt.Sprintf("bursa menolak (%s): %s", e.Code, e.Message)
+}
+
+// BlockedError berarti bursa sedang menolak semua permintaan data dari IP ini.
+type BlockedError struct{ Until time.Time }
+
+func (e *BlockedError) Error() string {
+	return "API publik Indodax memblokir IP ini sampai " + e.Until.Local().Format("15:04:05")
 }
 
 var (

@@ -17,4 +17,6 @@
 
 # Python
 venv/
+.venv/
+/prediction_service/model/
 __pycache__/

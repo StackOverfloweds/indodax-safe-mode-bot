@@ -3,19 +3,25 @@
 Bot trading spot otomatis untuk Indodax, ditulis dalam Go. Mengutamakan pengamanan modal:
 posisi dan order selalu bisa dicocokkan ulang setelah gangguan, dan mode bawaannya simulasi.
 
-> **Strategi saat ini rugi di backtest** (lihat [docs/backtest.md](docs/backtest.md)).
-> Gunakan mode simulasi. Trading kripto berisiko; keputusan memakai uang sungguhan ada pada Anda.
+> **Strategi belum terbukti menghasilkan untung.** Di data yang tidak dipakai saat menyetel hasilnya
+> -1,9% (2025) dan +4,4% (2026); lihat [docs/strategi.md](docs/strategi.md). Gunakan mode simulasi.
+> Trading kripto berisiko; keputusan memakai uang sungguhan ada pada Anda.
 
 ## Menjalankan
 
-Butuh Go 1.23.7 ke atas.
+Butuh Go 1.23.7 ke atas dan `make` (Linux atau macOS).
 
 ```bash
 git clone https://github.com/StackOverfloweds/indodax-safe-mode-bot.git
 cd indodax-safe-mode-bot
-cp .env.example .env
-go run ./cmd/bot
+make setup     # membuat .env mode simulasi dan build
+make start     # berjalan di latar belakang
+make status
+make logs
+make stop      # membatalkan order beli yang belum terisi, lalu berhenti
 ```
+
+`make paper` memaksa mode simulasi apa pun isi `.env`. Daftar lengkap: `make`.
 
 Mode simulasi memakai harga pasar asli dengan saldo dan order virtual, tanpa API key.
 
@@ -29,21 +35,20 @@ Semua pengaturan dijelaskan di [.env.example](.env.example).
 
 ## Cara kerja
 
-Setiap beberapa detik, untuk tiap pair:
+Strateginya mengikuti tren pada candle 4 jam di sepuluh koin likuid. Setiap beberapa detik, untuk tiap pair:
 
 1. Baca harga, cocokkan order yang sedang berjalan, baca saldo.
-2. **Punya posisi:** jual dengan market sell bila harga menyentuh TP, menyentuh SL, atau muncul
-   *strong sell* saat posisi rugi (*smart exit*).
-3. **Tidak punya posisi:** pasang dua limit buy (60% di 0,1% dan 40% di 0,3% di bawah bid) bila ada
-   sinyal beli. Order yang tidak terisi dibatalkan setelah 15 menit.
+2. **Punya posisi:** jual dengan market sell bila harga menyentuh stop loss, atau tren berakhir.
+3. **Tidak punya posisi:** beli bila muncul sinyal beli baru.
 
-Sinyal dihitung dari candle yang sudah tutup:
-
-| Sinyal | Syarat |
+| Keputusan | Syarat |
 |---|---|
-| Strong buy | EMA5 > EMA10, histogram MACD > 0, RSI6 < 70 |
-| Weak buy | EMA5 > EMA10, histogram MACD masih ≤ 0 tetapi naik, RSI6 < 70, harga di bawah titik tengah 24 jam |
-| Strong sell | EMA5 < EMA10, histogram MACD < 0, RSI6 > 30 |
+| Beli | Candle tutup di atas harga tertinggi 30 hari dan di atas rata-rata 200 hari |
+| Jual (tren berakhir) | Candle tutup di bawah harga terendah 10 hari |
+| Stop loss | 5 kali ATR (rentang gerak rata-rata) di bawah harga beli |
+
+Modal dibagi rata ke semua pair. Ukuran posisi dihitung agar stop loss merugikan sekitar 4% dari jatah
+pair itu; koin yang lebih bergejolak dibeli lebih sedikit. Sinyal jarang muncul: beberapa kali per koin per tahun.
 
 ### Pengaman
 
@@ -51,13 +56,41 @@ Sinyal dihitung dari candle yang sudah tutup:
 - Setiap order punya ID unik yang disimpan sebelum dikirim, sehingga tidak terkirim dua kali.
 - Bot hanya menjual koin yang dibelinya sendiri.
 - Pembelian baru berhenti bila rugi terealisasi hari itu (WIB) mencapai `MAX_DAILY_LOSS_PERCENT`.
+- Sinyal jual yang muncul saat bot mati tetap dijalankan begitu bot hidup lagi.
+- Permintaan ke bursa dijaga jauh di bawah batasnya; lihat [Batas permintaan](#batas-permintaan-indodax).
 - Lonjakan harga di atas 10% harus terlihat dua kali sebelum dipercaya.
+
+### Batas permintaan Indodax
+
+Indodax mengizinkan 180 permintaan per menit untuk satu IP dan memblokir pelanggar sekitar 30 menit.
+Selama diblokir bot tidak bisa membaca harga, **jadi stop loss tidak terpantau.** Pencegahannya:
+
+- Harga semua pair diambil dalam satu permintaan. Pemakaian normal sekitar 7 permintaan per menit.
+- Bot, backtest, dan `make data` berbagi satu jatah, maksimal 100 per menit, lewat `data/ratelimit`.
+- Bila tetap terblokir, bot berhenti meminta sampai waktunya habis (juga setelah restart), mengirim satu
+  pemberitahuan, lalu melanjutkan dengan laju separuh selama satu jam.
+
+Jatah ini berlaku per folder `data`. Program lain, browser, atau salinan bot di folder lain dengan IP
+yang sama tidak ikut terhitung.
 
 ### Batasan
 
-- **TP/SL dipantau bot, bukan dipasang di bursa. Saat bot mati, posisi tidak terlindungi.**
-- SL dieksekusi sebagai market sell, jadi harga jual bisa lebih buruk dari batasnya.
+- **Stop loss dipantau bot, bukan dipasang di bursa. Saat bot mati, posisi tidak terlindungi.**
+- Stop loss dieksekusi sebagai market sell, jadi harga jual bisa lebih buruk dari batasnya.
 - Simulasi selalu mengisi order secara penuh dan mengabaikan kedalaman pasar.
+
+## Deep learning (opsional)
+
+[prediction_service](prediction_service/README.md) memperkirakan gejolak harga 7 hari ke depan.
+Hasilnya ditampilkan di API dashboard. Dengan `DL_SIZING=true` prediksi juga boleh mengecilkan
+pembelian sampai separuhnya, tetapi di backtest ini tidak memperbaiki hasil, jadi bawaannya mati.
+Stop loss dan exit tidak pernah bergantung pada layanan ini.
+
+```bash
+make setup-dl  # Python dan TensorFlow
+make data      # candle sejak 2019
+make train     # melatih model; selanjutnya make start ikut menjalankan layanannya
+```
 
 ## API dashboard
 
@@ -79,18 +112,22 @@ dibuka ke jaringan, pasang reverse proxy HTTPS.
 | `cmd/backtest` | Uji strategi pada data historis |
 | `internal/config` | Konfigurasi dan validasinya |
 | `internal/exchange` | Kontrak bursa, klien Indodax, bursa simulasi |
-| `internal/indicator`, `internal/strategy` | Indikator dan sinyal |
-| `internal/risk` | TP/SL, ukuran posisi, batas rugi |
+| `internal/strategy` | Sinyal |
+| `internal/history` | Cache candle di `data/candles` |
+| `internal/ratelimit` | Jatah permintaan yang dipakai bersama |
+| `internal/risk` | Stop loss, ukuran posisi, batas rugi |
 | `internal/engine` | Siklus trading |
 | `internal/store` | State dan riwayat trade di `data/` |
 | `internal/api` | REST API untuk dashboard |
 | `internal/notify` | Telegram |
-| `prediction_service` | Eksperimen deep learning, **belum terhubung ke bot** |
+| `internal/advisor` | Klien layanan prediksi |
+| `prediction_service` | Layanan prediksi deep learning (Python) |
 
 ## Pengembangan
 
 ```bash
-go test -race ./...
+make test
+make backtest DAYS=365
 ```
 
 Alur branch dan issue: [docs/git-flow.md](docs/git-flow.md).

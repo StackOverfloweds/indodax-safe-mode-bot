@@ -19,9 +19,21 @@ import (
 	"time"
 
 	"safe-mode/internal/exchange"
+	"safe-mode/internal/ratelimit"
 )
 
-const maxBody = 8 << 20
+const (
+	maxBody = 8 << 20
+	// defaultBlock dipakai bila penolakan tidak menyebutkan lamanya.
+	defaultBlock = 5 * time.Minute
+	tickerTTL    = 2 * time.Second
+	rulesTTL     = 10 * time.Minute
+	rulesRetry   = 30 * time.Second
+	rulesMaxAge  = 24 * time.Hour
+	// API privat dibatasi 20 order per detik; pelanggaran memblokir 5 detik.
+	privateGap   = 100 * time.Millisecond
+	privateBlock = 6 * time.Second
+)
 
 // Client memenuhi exchange.Exchange. Tanpa API key, hanya data publik yang bisa dipakai.
 type Client struct {
@@ -30,19 +42,31 @@ type Client struct {
 	http               *http.Client
 
 	// mu membuat request privat berurutan: nonce harus tiba dalam urutan naik.
-	mu    sync.Mutex
-	nonce int64
+	mu       sync.Mutex
+	nonce    int64
+	nextPost time.Time
 
-	rulesMu sync.Mutex
-	rules   map[string]cachedRules
+	// SellTax ditambahkan ke Rules karena API tidak melaporkan pajak (pecahan nilai jual).
+	SellTax float64
+
+	// Gate membatasi permintaan publik. Bawaannya hanya berlaku untuk Client ini.
+	Gate *ratelimit.Gate
+
+	tickMu  sync.Mutex
+	ticks   map[string]json.RawMessage
+	tickErr error
+	tickAt  time.Time
+
+	rulesMu  sync.Mutex
+	rules    map[string]cachedRules
+	rulesTry time.Time
+	rulesErr error
 }
 
 type cachedRules struct {
 	rules exchange.Rules
 	at    time.Time
 }
-
-const rulesTTL = 10 * time.Minute
 
 var _ exchange.Exchange = (*Client)(nil)
 
@@ -52,6 +76,7 @@ func New(publicURL, tapiURL, key, secret string) *Client {
 		key: key, secret: secret,
 		http:  &http.Client{Timeout: 10 * time.Second},
 		rules: map[string]cachedRules{},
+		Gate:  ratelimit.New(""),
 	}
 }
 
@@ -68,7 +93,21 @@ func (n *number) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+func retryAfter(resp *http.Response, def time.Duration) time.Duration {
+	v := resp.Header.Get("Retry-After")
+	if secs, err := strconv.Atoi(v); err == nil && secs > 0 && secs <= 24*3600 {
+		return time.Duration(secs) * time.Second
+	}
+	if at, err := http.ParseTime(v); err == nil && time.Until(at) > 0 {
+		return time.Until(at)
+	}
+	return def
+}
+
 func (c *Client) get(ctx context.Context, path string, out any) error {
+	if err := c.Gate.Wait(ctx); err != nil {
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.publicURL+path, nil)
 	if err != nil {
 		return err
@@ -78,6 +117,11 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 		return err
 	}
 	defer resp.Body.Close()
+	// 403 dan 418 adalah cara lain server menolak IP yang dianggap terlalu sering meminta.
+	switch resp.StatusCode {
+	case http.StatusTooManyRequests, http.StatusForbidden, http.StatusTeapot:
+		return c.Gate.Block(retryAfter(resp, defaultBlock))
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if err != nil {
 		return err
@@ -99,19 +143,45 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 	return nil
 }
 
-func (c *Client) Ticker(ctx context.Context, pair string) (exchange.Ticker, error) {
-	var r struct {
-		Ticker struct {
-			Last, High, Low, Buy, Sell number
-			ServerTime                 int64 `json:"server_time"`
-		} `json:"ticker"`
+// allTickers mengambil harga semua pair dalam satu permintaan. Jawaban, termasuk
+// kegagalannya, dipakai bersama selama tickerTTL agar jumlah permintaan tidak ikut
+// bertambah dengan jumlah pair.
+func (c *Client) allTickers(ctx context.Context) (map[string]json.RawMessage, error) {
+	c.tickMu.Lock()
+	defer c.tickMu.Unlock()
+	if time.Since(c.tickAt) < tickerTTL {
+		return c.ticks, c.tickErr
 	}
-	if err := c.get(ctx, "/api/"+url.PathEscape(pair)+"/ticker", &r); err != nil {
+	var r struct {
+		Tickers map[string]json.RawMessage `json:"tickers"`
+	}
+	err := c.get(ctx, "/api/ticker_all", &r)
+	if ctx.Err() != nil {
+		return nil, err // pemanggil yang berhenti, bukan kegagalan bursa
+	}
+	c.ticks, c.tickErr, c.tickAt = r.Tickers, err, time.Now()
+	return c.ticks, c.tickErr
+}
+
+func (c *Client) Ticker(ctx context.Context, pair string) (exchange.Ticker, error) {
+	all, err := c.allTickers(ctx)
+	if err != nil {
 		return exchange.Ticker{}, err
 	}
+	raw, ok := all[pair]
+	if !ok {
+		return exchange.Ticker{}, fmt.Errorf("harga %s tidak ada di Indodax", pair)
+	}
+	var r struct {
+		Last, High, Low, Buy, Sell number
+		ServerTime                 int64 `json:"server_time"`
+	}
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return exchange.Ticker{}, fmt.Errorf("ticker %s: %w", pair, err)
+	}
 	t := exchange.Ticker{
-		Last: float64(r.Ticker.Last), Bid: float64(r.Ticker.Buy), Ask: float64(r.Ticker.Sell),
-		High: float64(r.Ticker.High), Low: float64(r.Ticker.Low), Time: time.Unix(r.Ticker.ServerTime, 0),
+		Last: float64(r.Last), Bid: float64(r.Buy), Ask: float64(r.Sell),
+		High: float64(r.High), Low: float64(r.Low), Time: time.Unix(r.ServerTime, 0),
 	}
 	for _, v := range []float64{t.Last, t.Bid, t.Ask, t.High, t.Low} {
 		if !exchange.Positive(v) {
@@ -125,12 +195,15 @@ func (c *Client) Ticker(ctx context.Context, pair string) (exchange.Ticker, erro
 }
 
 // chunk adalah rentang aman per permintaan candle. Indodax memotong diam-diam ke
-// 9 hari terakhir (27 hari untuk timeframe 30 menit ke atas).
+// 9 hari terakhir (27 hari untuk 30 menit dan 1 jam, lebih dari 200 hari untuk 4 jam).
 func chunk(minutes int) time.Duration {
-	if minutes < 30 {
+	switch {
+	case minutes < 30:
 		return 8 * 24 * time.Hour
+	case minutes < 240:
+		return 25 * 24 * time.Hour
 	}
-	return 25 * 24 * time.Hour
+	return 190 * 24 * time.Hour
 }
 
 // Candles mengembalikan paling banyak limit candle terbaru, urut waktu, termasuk
@@ -193,12 +266,34 @@ func (c *Client) candleRange(ctx context.Context, pair string, minutes int, from
 	return out, nil
 }
 
+// Rules memakai aturan lama bila pembaruan gagal, agar gangguan API publik tidak
+// menghalangi penjualan.
 func (c *Client) Rules(ctx context.Context, pair string) (exchange.Rules, error) {
 	c.rulesMu.Lock()
 	defer c.rulesMu.Unlock()
-	if r, ok := c.rules[pair]; ok && time.Since(r.at) < rulesTTL {
+	r, ok := c.rules[pair]
+	if ok && time.Since(r.at) < rulesTTL {
 		return r.rules, nil
 	}
+	if time.Since(c.rulesTry) >= rulesRetry {
+		err := c.fetchRules(ctx)
+		if ctx.Err() != nil && err != nil {
+			return exchange.Rules{}, err
+		}
+		c.rulesErr, c.rulesTry = err, time.Now()
+		r, ok = c.rules[pair]
+	}
+	if ok && time.Since(r.at) < rulesMaxAge {
+		return r.rules, nil
+	}
+	if c.rulesErr != nil {
+		return exchange.Rules{}, c.rulesErr
+	}
+	return exchange.Rules{}, fmt.Errorf("aturan pair %s tidak tersedia di Indodax", pair)
+}
+
+// fetchRules memperbarui aturan semua pair; dipanggil dengan rulesMu terkunci.
+func (c *Client) fetchRules(ctx context.Context) error {
 	var pairs []struct {
 		TickerID    string `json:"ticker_id"`
 		MinNotional number `json:"trade_min_base_currency"`
@@ -210,29 +305,27 @@ func (c *Client) Rules(ctx context.Context, pair string) (exchange.Rules, error)
 		Suspended   int    `json:"is_market_suspended"`
 	}
 	if err := c.get(ctx, "/api/pairs", &pairs); err != nil {
-		return exchange.Rules{}, err
+		return err
 	}
 	var inc struct {
 		Increments map[string]number `json:"increments"`
 	}
 	if err := c.get(ctx, "/api/price_increments", &inc); err != nil {
-		return exchange.Rules{}, err
+		return err
 	}
+	// Satu jawaban memuat semua pair, jadi pair lain tidak perlu meminta lagi.
 	for _, p := range pairs {
-		if p.TickerID != pair {
-			continue
-		}
-		r := exchange.Rules{Pair: pair, PriceTick: float64(inc.Increments[pair]), QtyStep: float64(p.QtyStep),
+		r := exchange.Rules{Pair: p.TickerID, PriceTick: float64(inc.Increments[p.TickerID]), QtyStep: float64(p.QtyStep),
 			MinNotional: float64(p.MinNotional), MinQty: float64(p.MinQty),
-			MakerFee: float64(p.Maker) / 100, TakerFee: float64(p.Taker) / 100,
+			MakerFee: float64(p.Maker) / 100, TakerFee: float64(p.Taker) / 100, SellTax: c.SellTax,
 			Tradable: p.Maintenance == 0 && p.Suspended == 0}
-		if !exchange.Positive(r.PriceTick) || !exchange.Positive(r.QtyStep) {
-			return exchange.Rules{}, fmt.Errorf("aturan harga/jumlah %s tidak tersedia", pair)
+		if exchange.Positive(r.PriceTick) && exchange.Positive(r.QtyStep) {
+			c.rules[p.TickerID] = cachedRules{r, time.Now()}
+		} else {
+			delete(c.rules, p.TickerID)
 		}
-		c.rules[pair] = cachedRules{r, time.Now()}
-		return r, nil
 	}
-	return exchange.Rules{}, fmt.Errorf("pair %s tidak ada di Indodax", pair)
+	return nil
 }
 
 // post mengirim request privat. Body respons tidak pernah dimasukkan ke error
@@ -243,6 +336,16 @@ func (c *Client) post(ctx context.Context, method string, params url.Values, out
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if d := time.Until(c.nextPost); d > 0 {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%s: %w", method, ctx.Err())
+		case <-t.C:
+		}
+	}
+	c.nextPost = time.Now().Add(privateGap)
 	c.nonce = max(c.nonce+1, time.Now().UnixMilli())
 
 	form := url.Values{}
@@ -273,6 +376,9 @@ func (c *Client) post(ctx context.Context, method string, params url.Values, out
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if err != nil {
 		return fmt.Errorf("%s: %w", method, err)
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		c.nextPost = time.Now().Add(min(retryAfter(resp, privateBlock), time.Minute))
 	}
 	if resp.StatusCode >= 500 {
 		return fmt.Errorf("%s: HTTP %d", method, resp.StatusCode)

@@ -1,62 +1,60 @@
 package strategy
 
 import (
+	"math"
 	"testing"
+	"time"
 
 	"safe-mode/internal/exchange"
 )
 
-func candles(n int, f func(i int) float64) []exchange.Candle {
+// flat membuat candle datar di 100 dengan rentang 99-101.
+func flat(n int) []exchange.Candle {
 	cs := make([]exchange.Candle, n)
 	for i := range cs {
-		cs[i].Close = f(i)
+		cs[i] = exchange.Candle{Time: time.Unix(int64(i)*14400, 0), Open: 100, High: 101, Low: 99, Close: 100}
 	}
 	return cs
 }
 
-func TestNotReady(t *testing.T) {
-	if s := Evaluate(candles(MinCandles-1, func(i int) float64 { return float64(i + 1) })); s.Ready || s.Action != Wait {
-		t.Errorf("%+v", s)
-	}
-}
-
-func TestClassify(t *testing.T) {
+func TestSignals(t *testing.T) {
 	for name, tc := range map[string]struct {
-		s      Signal
-		rising bool
+		change func(cs []exchange.Candle)
 		want   Action
 	}{
-		"strong buy":         {Signal{EMAFast: 2, EMASlow: 1, MACDHist: 1, RSI: 60}, true, StrongBuy},
-		"jenuh beli":         {Signal{EMAFast: 2, EMASlow: 1, MACDHist: 1, RSI: 75}, true, Wait},
-		"weak buy":           {Signal{EMAFast: 2, EMASlow: 1, MACDHist: -1, RSI: 60}, true, WeakBuy},
-		"momentum memburuk":  {Signal{EMAFast: 2, EMASlow: 1, MACDHist: -1, RSI: 60}, false, Wait},
-		"strong sell":        {Signal{EMAFast: 1, EMASlow: 2, MACDHist: -1, RSI: 40}, false, StrongSell},
-		"jenuh jual":         {Signal{EMAFast: 1, EMASlow: 2, MACDHist: -1, RSI: 20}, false, WeakSell},
-		"MACD belum negatif": {Signal{EMAFast: 1, EMASlow: 2, MACDHist: 1, RSI: 40}, false, WeakSell},
-		"datar":              {Signal{EMAFast: 1, EMASlow: 1, RSI: 50}, false, Wait},
+		"datar":                  {func([]exchange.Candle) {}, Wait},
+		"tepat di batas":         {func(c []exchange.Candle) { c[Window-1].Close = 101 }, Wait},
+		"tembus ke atas":         {func(c []exchange.Candle) { c[Window-1].Close = 101.5 }, Buy},
+		"tembus ke bawah":        {func(c []exchange.Candle) { c[Window-1].Close = 98.5 }, Sell},
+		"puncak lama diabaikan":  {func(c []exchange.Candle) { c[Window-2-BreakoutPeriod].High = 200; c[Window-1].Close = 101.5 }, Buy},
+		"puncak baru menghalang": {func(c []exchange.Candle) { c[Window-1-BreakoutPeriod].High = 200; c[Window-1].Close = 101.5 }, Wait},
+		"melawan tren panjang": {func(c []exchange.Candle) {
+			for i := range Window / 2 {
+				c[i].Close = 300
+			}
+			c[Window-1].Close = 101.5
+		}, Wait},
 	} {
-		if got := classify(tc.s, tc.rising); got != tc.want {
-			t.Errorf("%s: %s, mau %s", name, got, tc.want)
+		cs := flat(Window)
+		tc.change(cs)
+		if s := Evaluate(cs); !s.Ready || s.Action != tc.want {
+			t.Errorf("%s: %+v, mau %s", name, s, tc.want)
 		}
 	}
+	if s := Evaluate(flat(Window - 1)); s.Ready || s.Action != Wait {
+		t.Errorf("candle kurang: %+v", s)
+	}
 }
 
-func TestOnlyWindowMatters(t *testing.T) {
-	f := func(i int) float64 { return 100 + float64(i*7%13) }
-	long := candles(Window+80, f)
-	if Evaluate(long) != Evaluate(long[80:]) {
+func TestATRAndWindow(t *testing.T) {
+	if s := Evaluate(flat(Window)); math.Abs(s.ATR-2) > 1e-9 || math.Abs(s.Trend-100) > 1e-9 {
+		t.Errorf("%+v", s)
+	}
+	long := flat(Window + 50)
+	for i := range 50 {
+		long[i].High, long[i].Close = 999, 900
+	}
+	if Evaluate(long) != Evaluate(long[50:]) {
 		t.Error("candle di luar Window mengubah sinyal")
-	}
-}
-
-func TestWantEntry(t *testing.T) {
-	if !WantEntry(Signal{Action: StrongBuy}, 109, 110, 90) {
-		t.Error("strong buy tidak bergantung pada rentang 24 jam")
-	}
-	if WantEntry(Signal{Action: WeakBuy}, 101, 110, 90) || !WantEntry(Signal{Action: WeakBuy}, 99, 110, 90) {
-		t.Error("weak buy hanya di bawah titik tengah 24 jam")
-	}
-	if WantEntry(Signal{Action: Wait}, 1, 110, 90) {
-		t.Error("wait tidak boleh beli")
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"safe-mode/internal/exchange"
 )
@@ -66,16 +67,16 @@ func TestTicker(t *testing.T) {
 		body string
 		ok   bool
 	}{
-		"valid":         {`{"ticker":{"buy":"895004000","high":"928978000","last":"895004000","low":"882578000","sell":"895005000","server_time":1798458201}}`, true},
+		"valid":         {`{"tickers":{"btc_idr":{"buy":"895004000","high":"928978000","last":"895004000","low":"882578000","sell":"895005000","server_time":1798458201}}}`, true},
 		"kosong":        {`{}`, false},
-		"harga nol":     {`{"ticker":{"buy":"0","high":"1","last":"1","low":"1","sell":"1"}}`, false},
-		"NaN":           {`{"ticker":{"buy":"NaN","high":"1","last":"1","low":"1","sell":"1"}}`, false},
-		"bid > ask":     {`{"ticker":{"buy":"3","high":"3","last":"2","low":"1","sell":"2"}}`, false},
+		"harga nol":     {`{"tickers":{"btc_idr":{"buy":"0","high":"1","last":"1","low":"1","sell":"1"}}}`, false},
+		"NaN":           {`{"tickers":{"btc_idr":{"buy":"NaN","high":"1","last":"1","low":"1","sell":"1"}}}`, false},
+		"bid > ask":     {`{"tickers":{"btc_idr":{"buy":"3","high":"3","last":"2","low":"1","sell":"2"}}}`, false},
 		"error di 200":  {`{"error":"invalid_pair","error_description":"Invalid Pair"}`, false},
 		"halaman HTML":  {`<html>maintenance</html>`, false},
-		"last berhuruf": {`{"ticker":{"buy":"1","high":"1","last":"abc","low":"1","sell":"1"}}`, false},
+		"last berhuruf": {`{"tickers":{"btc_idr":{"buy":"1","high":"1","last":"abc","low":"1","sell":"1"}}}`, false},
 	} {
-		c := fake(t, map[string]string{"/api/btc_idr/ticker": tc.body}, nil)
+		c := fake(t, map[string]string{"/api/ticker_all": tc.body}, nil)
 		tk, err := c.Ticker(ctx, "btc_idr")
 		if (err == nil) != tc.ok {
 			t.Errorf("%s: err=%v", name, err)
@@ -231,5 +232,76 @@ func TestErrorsDoNotLeakAccountData(t *testing.T) {
 	c := fake(t, nil, reply(`{"email":"orang@contoh.id"}`))
 	if _, err := c.Balances(ctx); err == nil || strings.Contains(err.Error(), "orang@contoh.id") {
 		t.Errorf("err=%v", err)
+	}
+}
+
+func TestBlockedIP(t *testing.T) {
+	for name, tc := range map[string]struct {
+		code   int
+		header string
+		want   time.Duration
+	}{
+		"429 dengan waktu":  {429, "1500", 1500 * time.Second},
+		"429 lama":          {429, "7200", 2 * time.Hour},
+		"429 tanpa waktu":   {429, "", defaultBlock},
+		"403 dari firewall": {403, "", defaultBlock},
+	} {
+		hits := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hits++
+			w.Header().Set("Retry-After", tc.header)
+			w.WriteHeader(tc.code)
+		}))
+		c := New(srv.URL, "", "", "")
+		_, err := c.Ticker(ctx, "btc_idr")
+		var b *exchange.BlockedError
+		if !errors.As(err, &b) || time.Until(b.Until) > tc.want || time.Until(b.Until) < tc.want-5*time.Second {
+			t.Errorf("%s: %v", name, err)
+		}
+		c.Candles(ctx, "btc_idr", 240, 10)
+		c.Rules(ctx, "btc_idr")
+		if hits != 1 {
+			t.Errorf("%s: tetap mengirim %d permintaan saat diblokir", name, hits)
+		}
+		srv.Close()
+	}
+}
+
+// Sepuluh pair, sukses maupun gagal, hanya menghasilkan satu permintaan harga.
+func TestTickersShareOneRequest(t *testing.T) {
+	for _, code := range []int{200, 500} {
+		hits := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hits++
+			w.WriteHeader(code)
+			io.WriteString(w, `{"tickers":{"btc_idr":{"buy":"2","high":"3","last":"2","low":"1","sell":"2"},"rusak_idr":[]}}`)
+		}))
+		c := New(srv.URL, "", "", "")
+		for range 10 {
+			if _, err := c.Ticker(ctx, "btc_idr"); (err == nil) != (code == 200) {
+				t.Errorf("HTTP %d: %v", code, err)
+			}
+		}
+		if _, err := c.Ticker(ctx, "rusak_idr"); err == nil {
+			t.Error("ticker rusak diterima")
+		}
+		if hits != 1 {
+			t.Errorf("HTTP %d: %d permintaan", code, hits)
+		}
+		srv.Close()
+	}
+}
+
+func TestRulesSurviveOutage(t *testing.T) {
+	c := fake(t, map[string]string{"/api/pairs": pairsJSON, "/api/price_increments": `{"increments":{"btc_idr":"1000"}}`}, nil)
+	if _, err := c.Rules(ctx, "btc_idr"); err != nil {
+		t.Fatal(err)
+	}
+	old := c.rules["btc_idr"]
+	old.at = time.Now().Add(-time.Hour)
+	c.rules["btc_idr"], c.rulesTry = old, time.Time{}
+	c.Gate.Block(time.Hour)
+	if r, err := c.Rules(ctx, "btc_idr"); err != nil || r.PriceTick != 1000 {
+		t.Errorf("aturan lama tidak dipakai saat diblokir: %+v %v", r, err)
 	}
 }

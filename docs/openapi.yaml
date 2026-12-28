@@ -106,7 +106,7 @@ components:
         paused: { type: boolean }
         halted: { type: boolean, description: Batas rugi harian tercapai }
         idr_free: { type: number }
-        idr_held: { type: number, description: Tertahan di limit buy }
+        idr_held: { type: number, description: Tertahan di order beli }
         equity: { type: number, description: IDR ditambah nilai posisi milik bot }
         day: { $ref: "#/components/schemas/Day" }
         pairs:
@@ -122,7 +122,7 @@ components:
         realized: { type: number }
     PairStatus:
       type: object
-      required: [pair, last, bid, ask, high_24h, low_24h, signal, position, entries, exiting, updated_at, error]
+      required: [pair, last, bid, ask, high_24h, low_24h, signal, advice, position, entries, exiting, note, updated_at, error]
       properties:
         pair: { type: string }
         last: { type: number, description: 0 sebelum harga pertama diterima }
@@ -131,6 +131,10 @@ components:
         high_24h: { type: number }
         low_24h: { type: number }
         signal: { $ref: "#/components/schemas/Signal" }
+        advice:
+          nullable: true
+          description: Prediksi deep learning untuk candle terakhir; null bila tidak tersedia
+          allOf: [{ $ref: "#/components/schemas/Advice" }]
         position:
           nullable: true
           allOf: [{ $ref: "#/components/schemas/Position" }]
@@ -138,18 +142,30 @@ components:
           type: array
           items: { $ref: "#/components/schemas/Entry" }
         exiting: { type: boolean, description: Market sell sedang diproses }
+        note: { type: string, description: Alasan sinyal beli tidak dijalankan }
         updated_at: { type: string, format: date-time, description: Siklus sukses terakhir; tahun 0001 bila belum ada }
         error: { type: string, description: Kosong bila siklus terakhir sukses }
     Signal:
       type: object
-      required: [action, ready, ema_fast, ema_slow, macd_hist, rsi]
+      required: [action, ready, candle_time, close, breakout, exit_level, trend, atr]
       properties:
-        action: { type: string, enum: [wait, strong_buy, weak_buy, strong_sell, weak_sell] }
+        action: { type: string, enum: [wait, buy, sell] }
         ready: { type: boolean, description: false bila candle belum cukup atau basi }
-        ema_fast: { type: number }
-        ema_slow: { type: number }
-        macd_hist: { type: number }
-        rsi: { type: number }
+        candle_time: { type: string, format: date-time, description: Awal candle yang dinilai }
+        close: { type: number }
+        breakout: { type: number, description: Tutup di atas harga ini berarti tembus ke atas }
+        exit_level: { type: number, description: Tutup di bawah harga ini berarti tren berakhir }
+        trend: { type: number, description: Rata-rata 1200 candle }
+        atr: { type: number, description: Rentang gerak rata-rata per candle }
+    Advice:
+      type: object
+      required: [candle_time, prob_up, vol_change, scale, version]
+      properties:
+        candle_time: { type: string, format: date-time }
+        prob_up: { type: number, description: "Peluang harga naik dalam 7 hari, 0 sampai 1. Belum terbukti akurat; hanya informasi" }
+        vol_change: { type: number, description: "Perkiraan volatilitas 7 hari ke depan dibanding sekarang; 1,2 berarti 20% lebih bergejolak" }
+        scale: { type: number, description: "Pengali ukuran posisi, 0,5 sampai 1. Hanya dipakai bila DL_SIZING=true" }
+        version: { type: string }
     Position:
       type: object
       required: [qty, entry, cost, take_profit, stop_loss, pnl, pnl_pct, opened_at]
@@ -157,7 +173,7 @@ components:
         qty: { type: number }
         entry: { type: number, description: Harga beli rata-rata }
         cost: { type: number }
-        take_profit: { type: number }
+        take_profit: { type: number, description: 0 bila nonaktif }
         stop_loss: { type: number }
         pnl: { type: number, description: Belum terealisasi, sebelum biaya jual }
         pnl_pct: { type: number }
@@ -203,5 +219,5 @@ components:
         qty: { type: number }
         pnl: { type: number, description: Setelah biaya }
         pnl_pct: { type: number }
-        reason: { type: string, enum: [take_profit, stop_loss, smart_exit] }
+        reason: { type: string, enum: [take_profit, stop_loss, trend_exit] }
         estimated: { type: boolean, description: Harga jual memakai perkiraan karena bursa tidak melaporkannya }

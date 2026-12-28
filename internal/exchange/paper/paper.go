@@ -89,7 +89,7 @@ func (e *Exchange) Ticker(ctx context.Context, pair string) (exchange.Ticker, er
 		}
 		if (o.Side == exchange.Buy && t.Ask <= o.Price) || (o.Side == exchange.Sell && t.Bid >= o.Price) {
 			s.release(o)
-			s.fill(o, o.Price, r.MakerFee)
+			s.fill(o, o.Price, r.MakerFee, r.SellTax)
 			changed = true
 		}
 	}
@@ -139,7 +139,7 @@ func (e *Exchange) Place(ctx context.Context, q exchange.OrderRequest) (string, 
 		return "", &exchange.APIError{Code: "insufficient_balance", Message: "saldo " + cur + " tidak cukup"}
 	}
 	if crosses {
-		s.fill(&o, price, r.TakerFee)
+		s.fill(&o, price, r.TakerFee, r.SellTax)
 	} else {
 		b := s.Balances[cur]
 		s.Balances[cur] = exchange.Balance{Free: b.Free - amount, Held: b.Held + amount}
@@ -213,7 +213,7 @@ func (s *state) release(o *exchange.Order) {
 	s.Balances[cur] = exchange.Balance{Free: b.Free + amount, Held: max(0, b.Held-amount)}
 }
 
-func (s *state) fill(o *exchange.Order, price, fee float64) {
+func (s *state) fill(o *exchange.Order, price, fee, tax float64) {
 	coin := exchange.Coin(o.Pair)
 	c, idr := s.Balances[coin], s.Balances["idr"]
 	if o.Side == exchange.Buy {
@@ -221,7 +221,7 @@ func (s *state) fill(o *exchange.Order, price, fee float64) {
 		c.Free += o.Qty * (1 - fee)
 	} else {
 		c.Free = max(0, c.Free-o.Qty)
-		idr.Free += price * o.Qty * (1 - fee)
+		idr.Free += price * o.Qty * (1 - fee - tax)
 	}
 	s.Balances[coin], s.Balances["idr"] = c, idr
 	o.Price, o.FilledQty, o.Status = price, o.Qty, exchange.Filled

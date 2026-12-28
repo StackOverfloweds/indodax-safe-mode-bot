@@ -23,6 +23,7 @@ import (
 const (
 	defaultTrades = 100
 	maxTrades     = 1000
+	maxPoints     = 1000
 )
 
 // Bot adalah bagian engine yang dibutuhkan API.
@@ -31,6 +32,9 @@ type Bot interface {
 	Candles(pair string) ([]exchange.Candle, bool)
 	Trades() []store.Trade
 	SetPaused(bool) error
+	Ticks(pair string) ([]engine.Tick, bool)
+	Events() []engine.Event
+	Equity() []store.EquityPoint
 }
 
 type candle struct {
@@ -80,6 +84,22 @@ func Handler(bot Bot, token string, origins []string) http.Handler {
 		}
 		reply(w, http.StatusOK, summarize(bot.Trades(), limit))
 	})
+	private.HandleFunc("GET /api/v1/ticks", func(w http.ResponseWriter, r *http.Request) {
+		ts, ok := bot.Ticks(r.URL.Query().Get("pair"))
+		if !ok {
+			fail(w, http.StatusNotFound, "pair tidak dijalankan bot ini")
+			return
+		}
+		reply(w, http.StatusOK, append([]engine.Tick{}, ts...))
+	})
+	private.HandleFunc("GET /api/v1/events", func(w http.ResponseWriter, _ *http.Request) {
+		out := append([]engine.Event{}, bot.Events()...)
+		slices.Reverse(out)
+		reply(w, http.StatusOK, out)
+	})
+	private.HandleFunc("GET /api/v1/equity", func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, http.StatusOK, thin(bot.Equity(), maxPoints))
+	})
 	for path, paused := range map[string]bool{"pause": true, "resume": false} {
 		private.HandleFunc("POST /api/v1/entries/"+path, func(w http.ResponseWriter, _ *http.Request) {
 			if err := bot.SetPaused(paused); err != nil {
@@ -98,6 +118,16 @@ func Handler(bot Bot, token string, origins []string) http.Handler {
 	})
 	root.Handle("/", requireToken(token, private))
 	return cors(origins, root)
+}
+
+// thin menyisakan paling banyak limit titik dengan jarak merata; titik terakhir selalu ikut.
+func thin(ps []store.EquityPoint, limit int) []store.EquityPoint {
+	step := max(1, (len(ps)+limit-1)/limit)
+	out := []store.EquityPoint{}
+	for i := (len(ps) - 1) % step; i >= 0 && i < len(ps); i += step {
+		out = append(out, ps[i])
+	}
+	return out
 }
 
 func summarize(all []store.Trade, limit int) tradeList {

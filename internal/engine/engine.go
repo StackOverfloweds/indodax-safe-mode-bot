@@ -14,6 +14,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -80,6 +81,8 @@ type Engine struct {
 	snapMu sync.RWMutex
 	snap   Status
 	chart  map[string][]exchange.Candle
+	ticks  map[string][]Tick
+	events []Event
 }
 
 // memory adalah data per pair yang tidak perlu disimpan.
@@ -100,7 +103,7 @@ type memory struct {
 
 func New(cfg Config, ex exchange.Exchange, db *store.Store, st store.State, n Notifier) (*Engine, error) {
 	e := &Engine{cfg: cfg, ex: ex, db: db, notifier: n, now: time.Now, evaluate: strategy.Evaluate,
-		st: st, mem: map[string]*memory{}, chart: map[string][]exchange.Candle{}}
+		st: st, mem: map[string]*memory{}, chart: map[string][]exchange.Candle{}, ticks: map[string][]Tick{}}
 	configured := map[string]bool{}
 	for _, p := range cfg.Pairs {
 		configured[p] = true
@@ -142,6 +145,7 @@ func (e *Engine) Step(ctx context.Context) {
 		cancel()
 		e.report(pair, err)
 	}
+	e.trackEquity()
 }
 
 func (e *Engine) report(pair string, err error) {
@@ -151,18 +155,18 @@ func (e *Engine) report(pair string, err error) {
 		m.lastError = err.Error()
 		if !blocked.Until.Equal(e.blockedUntil) {
 			e.blockedUntil = blocked.Until
-			e.say("%v. Bot melanjutkan sendiri setelahnya; selama itu stop loss tidak terpantau", blocked)
+			e.say("warn", "", "%v. Bot melanjutkan sendiri setelahnya; selama itu stop loss tidak terpantau", blocked)
 		}
 		e.refreshSnapshot()
 		return
 	}
 	if err == nil && !e.blockedUntil.IsZero() {
 		e.blockedUntil = time.Time{}
-		e.say("blokir IP berakhir, harga kembali terpantau")
+		e.say("info", "", "blokir IP berakhir, harga kembali terpantau")
 	}
 	if err == nil {
 		if m.failures >= alertAfter {
-			e.say("%s: kembali normal setelah %d siklus gagal", pair, m.failures)
+			e.say("info", pair, "%s: kembali normal setelah %d siklus gagal", pair, m.failures)
 		}
 		m.failures, m.lastError, m.updated = 0, "", e.now()
 	} else {
@@ -170,15 +174,17 @@ func (e *Engine) report(pair string, err error) {
 		m.lastError = err.Error()
 		log.Printf("[%s] %v", pair, err)
 		if m.failures == alertAfter {
-			e.say("%s: %d siklus gagal berturut-turut. Terakhir: %v", pair, m.failures, err)
+			e.say("warn", pair, "%s: %d siklus gagal berturut-turut. Terakhir: %v", pair, m.failures, err)
 		}
 	}
 	e.refreshSnapshot()
 }
 
-func (e *Engine) say(format string, args ...any) {
+// say mencatat kejadian penting ke log, dashboard, dan Telegram.
+func (e *Engine) say(kind, pair, format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
 	log.Print(msg)
+	e.record(kind, pair, strings.TrimPrefix(msg, pair+": "))
 	if e.notifier != nil {
 		e.notifier.Notify("[" + e.cfg.Mode + "] " + msg)
 	}
@@ -203,6 +209,7 @@ func (e *Engine) stepPair(ctx context.Context, pair string) error {
 		return fmt.Errorf("harga melonjak dari %.8g ke %.8g; menunggu konfirmasi siklus berikutnya", prev, tick.Bid)
 	}
 	m.ticker = tick
+	e.addTick(pair, tick.Last)
 	rules, err := e.ex.Rules(ctx, pair)
 	if err != nil {
 		return fmt.Errorf("aturan pair: %w", err)
@@ -335,6 +342,7 @@ func (e *Engine) addCandles(pair string, fresh []exchange.Candle) error {
 		}
 	}
 	m.signal = e.evaluate(m.candles)
+	e.record("scan", pair, "candle baru dinilai: "+string(m.signal.Action))
 	p.LastCandle = m.candles[len(m.candles)-1].Time
 	return e.save()
 }
@@ -359,6 +367,7 @@ func (e *Engine) enter(ctx context.Context, pair string, rules exchange.Rules, i
 		if m.note != why {
 			m.note = why
 			log.Printf("[%s] sinyal beli dilewati: %s", pair, why)
+			e.record("info", pair, "sinyal beli dilewati: "+why)
 		}
 		return nil
 	}
@@ -399,7 +408,7 @@ func (e *Engine) enter(ctx context.Context, pair string, rules exchange.Rules, i
 		return errors.Join(fmt.Errorf("order beli: %w", err), e.save())
 	}
 	p.Entries[0].Accepted = true
-	e.say("%s: order beli %s maksimal Rp%s", pair, amount(o.Qty), price(o.Price))
+	e.say("order", pair, "%s: order beli %s maksimal Rp%s", pair, amount(o.Qty), price(o.Price))
 	// Order biasanya langsung terisi; catat sekarang agar stop segera aktif.
 	return errors.Join(e.save(), e.syncEntries(ctx, pair, rules))
 }
@@ -467,7 +476,7 @@ func (e *Engine) addFill(pair string, o store.EntryOrder, qty, paid, fee float64
 	p.Position.Gross += qty
 	p.Position.Qty += qty * (1 - fee)
 	p.Position.Cost += qty * paid
-	e.say("%s: terbeli %s @ Rp%s, stop loss Rp%s", pair, amount(qty), price(paid), price(p.Position.Stop))
+	e.say("buy", pair, "%s: terbeli %s @ Rp%s, stop loss Rp%s", pair, amount(qty), price(paid), price(p.Position.Stop))
 }
 
 // cancelStale membatalkan order beli yang kedaluwarsa atau tidak lagi diinginkan.
@@ -518,7 +527,7 @@ func (e *Engine) exit(ctx context.Context, pair string, rules exchange.Rules, bi
 			if len(p.Entries) > 0 {
 				return errors.Join(errs...) // sisa order masih bisa menambah posisi
 			}
-			e.say("%s: sisa %.8f terlalu kecil untuk dijual; bot berhenti mencatatnya", pair, p.Position.Qty)
+			e.say("warn", pair, "%s: sisa %.8f terlalu kecil untuk dijual; bot berhenti mencatatnya", pair, p.Position.Qty)
 		case coin.Held > 0:
 			return errors.Join(append(errs, errors.New("koin tertahan order lain; batalkan order itu agar bot bisa menjual"))...)
 		default:
@@ -526,7 +535,7 @@ func (e *Engine) exit(ctx context.Context, pair string, rules exchange.Rules, bi
 			if m.missing++; m.missing < maxMissing {
 				return errors.Join(append(errs, fmt.Errorf("koin posisi tidak terlihat di wallet (%d/%d)", m.missing, maxMissing))...)
 			}
-			e.say("%s: koin posisi tidak ada lagi di wallet (dijual atau ditarik manual); bot berhenti mencatatnya", pair)
+			e.say("warn", pair, "%s: koin posisi tidak ada lagi di wallet (dijual atau ditarik manual); bot berhenti mencatatnya", pair)
 		}
 		p.Position, p.LastSell, e.mem[pair].missing = nil, e.now(), 0
 		return errors.Join(append(errs, e.save())...)
@@ -634,9 +643,9 @@ func (e *Engine) syncExit(ctx context.Context, pair string, rules exchange.Rules
 		} else {
 			pos.Qty, pos.Gross, pos.Cost = left, pos.Gross*(1-share), pos.Cost-cost
 		}
-		e.say("%s: terjual %s @ Rp%s (%s). Hasil Rp%s (%+.2f%%)", pair, amount(sold), price(t.Exit), t.Reason, price(t.PnL), t.PnLPct)
+		e.say("sell", pair, "%s: terjual %s @ Rp%s (%s). Hasil Rp%s (%+.2f%%)", pair, amount(sold), price(t.Exit), t.Reason, price(t.PnL), t.PnLPct)
 		if e.cfg.Policy.Halted(e.st.Day) {
-			e.say("Batas rugi harian tercapai; pembelian baru berhenti sampai besok")
+			e.say("warn", "", "Batas rugi harian tercapai; pembelian baru berhenti sampai besok")
 		}
 	}
 	p.Exit, p.LastSell = nil, e.now()
@@ -659,7 +668,7 @@ func (e *Engine) shutdown() {
 			}
 		}
 		if p.Position != nil {
-			e.say("%s: bot berhenti dengan posisi terbuka %.8f. TP/SL TIDAK dipantau selama bot mati", pair, p.Position.Qty)
+			e.say("warn", pair, "%s: bot berhenti dengan posisi terbuka %.8f. TP/SL TIDAK dipantau selama bot mati", pair, p.Position.Qty)
 		}
 	}
 	e.refreshSnapshot()

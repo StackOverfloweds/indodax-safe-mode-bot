@@ -49,3 +49,10 @@ func TestInvalidValuesAreRejected(t *testing.T) {
 		}
 	}
 }
+
+func TestPaperEnvNeverLive(t *testing.T) {
+	c, err := FromEnv(paperEnv(env(map[string]string{"DRY_RUN": "false", "LIVE_CONFIRM": LiveConfirmation, "API_KEY": "k", "API_SECRET": "s", "STOP_LOSS_PERCENT": "3"})))
+	if err != nil || !c.DryRun || c.APIKey != "" || c.APISecret != "" || c.StopLossPct != 3 {
+		t.Fatalf("%+v %v", c, err)
+	}
+}

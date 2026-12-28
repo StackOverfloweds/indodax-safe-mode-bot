@@ -6,6 +6,7 @@ import (
 	"crypto/sha512"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -98,6 +99,32 @@ func TestCandlesSortedAndValidated(t *testing.T) {
 	c = fake(t, map[string]string{p: `[{"Time":100,"Open":5,"High":3,"Low":1,"Close":2,"Volume":"1"}]`}, nil)
 	if _, err := c.Candles(ctx, "btc_idr", 15, 10); err == nil {
 		t.Error("high di bawah open harus ditolak")
+	}
+}
+
+// Server meniru pemotongan 9 hari milik Indodax; hasil tetap harus lengkap dan tanpa duplikat.
+func TestCandlesLongRange(t *testing.T) {
+	const step = 900
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		from, _ := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)
+		to, _ := strconv.ParseInt(r.URL.Query().Get("to"), 10, 64)
+		from = max(from, to-9*86400)
+		var parts []string
+		for ts := from / step * step; ts <= to; ts += step {
+			parts = append(parts, fmt.Sprintf(`{"Time":%d,"Open":2,"High":3,"Low":1,"Close":2,"Volume":"1"}`, ts))
+		}
+		io.WriteString(w, "["+strings.Join(parts, ",")+"]")
+	}))
+	defer srv.Close()
+	const want = 30 * 96
+	cs, err := New(srv.URL, "", "", "").Candles(ctx, "btc_idr", 15, want)
+	if err != nil || len(cs) != want {
+		t.Fatalf("%d candle, mau %d, err=%v", len(cs), want, err)
+	}
+	for i := 1; i < len(cs); i++ {
+		if d := cs[i].Time.Unix() - cs[i-1].Time.Unix(); d != step {
+			t.Fatalf("jarak candle ke-%d = %d detik", i, d)
+		}
 	}
 }
 

@@ -43,21 +43,33 @@ func (m *market) Rules(context.Context, string) (exchange.Rules, error) {
 // faulty menyisipkan gangguan di depan bursa simulasi.
 type faulty struct {
 	*paper.Exchange
-	down      bool // semua panggilan privat gagal
-	placeLost bool // order tidak sampai, jawaban juga tidak
-	replyLost bool // order masuk, tetapi jawabannya hilang
-	sells     int  // market sell yang benar-benar diterima
+	down      bool   // semua panggilan privat gagal
+	placeLost bool   // order tidak sampai, jawaban juga tidak
+	replyLost bool   // order masuk, tetapi jawabannya hilang
+	lookup    error  // jawaban paksa untuk OrderByClientID
+	hide      string // "nol": saldo btc 0, "hilang": btc tidak ada di jawaban
+	sells     int    // market sell yang benar-benar diterima
 }
 
 func (f *faulty) Balances(ctx context.Context) (map[string]exchange.Balance, error) {
 	if f.down {
 		return nil, errNet
 	}
-	return f.Exchange.Balances(ctx)
+	b, err := f.Exchange.Balances(ctx)
+	switch f.hide {
+	case "nol":
+		b["btc"] = exchange.Balance{}
+	case "hilang":
+		delete(b, "btc")
+	}
+	return b, err
 }
 func (f *faulty) OrderByClientID(ctx context.Context, p, id string) (exchange.Order, error) {
 	if f.down {
 		return exchange.Order{}, errNet
+	}
+	if f.lookup != nil {
+		return exchange.Order{}, f.lookup
 	}
 	return f.Exchange.OrderByClientID(ctx, p, id)
 }
@@ -439,5 +451,73 @@ func TestPriceFormat(t *testing.T) {
 		if got := price(v); got != want {
 			t.Errorf("price(%v) = %q, mau %q", v, got, want)
 		}
+	}
+}
+
+func TestAmbiguousLookupNeverDropsEntry(t *testing.T) {
+	r := newRig(t)
+	r.ex.replyLost = true
+	r.step(1_000_000)
+	r.ex.replyLost = false
+	for _, msg := range []string{"Invalid credentials", "too many requests", "kalimat tak dikenal"} {
+		r.ex.lookup = &exchange.APIError{Message: msg}
+		for range maxMisses + 2 {
+			r.step(1_000_000)
+		}
+	}
+	// Bursa bilang tidak ada, tetapi ordernya terlihat di daftar order terbuka.
+	r.ex.lookup = &exchange.APIError{Message: "Order not found"}
+	for range maxMisses + 2 {
+		r.step(1_000_000)
+	}
+	if n := len(r.status().Entries); n != 2 {
+		t.Errorf("tersisa %d order tercatat, mau 2", n)
+	}
+}
+
+func TestSellResentDespiteUnknownRejection(t *testing.T) {
+	r := newRig(t)
+	r.buy()
+	r.ex.placeLost = true
+	r.step(950_000)
+	r.ex.placeLost = false
+	r.ex.lookup = &exchange.APIError{Message: "kalimat tak dikenal"}
+	r.step(950_000)
+	r.step(950_000)
+	if r.ex.sells != 1 {
+		t.Errorf("market sell diterima %d kali, mau 1", r.ex.sells)
+	}
+	r.ex.lookup = nil
+	r.step(950_000)
+	r.wantPosition(false)
+	r.wantTrade(risk.StopLoss)
+}
+
+func TestMissingCoinNeedsConfirmation(t *testing.T) {
+	r := newRig(t)
+	r.buy()
+	r.ex.hide = "hilang"
+	for range maxMissing + 2 {
+		r.step(950_000)
+	}
+	r.wantPosition(true)
+	r.ex.hide = "nol"
+	r.step(950_000)
+	r.wantPosition(true)
+	r.step(950_000)
+	r.step(950_000)
+	r.wantPosition(false)
+	if len(r.e.Trades()) != 0 || r.ex.sells != 0 {
+		t.Error("tidak boleh ada penjualan yang dicatat")
+	}
+}
+
+func TestHaltCancelsPendingEntries(t *testing.T) {
+	r := newRig(t)
+	r.step(1_000_000)
+	r.e.st.Day.Realized = -r.e.st.Day.StartEquity // rugi dari pair lain
+	r.step(1_000_000)
+	if open, _ := r.ex.OpenOrders(context.Background(), pair); len(open) != 0 {
+		t.Errorf("%d limit buy masih terbuka setelah batas rugi tercapai", len(open))
 	}
 }

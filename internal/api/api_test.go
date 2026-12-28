@@ -1,0 +1,154 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"safe-mode/internal/engine"
+	"safe-mode/internal/exchange"
+	"safe-mode/internal/store"
+)
+
+const token = "token-uji-yang-cukup-panjang"
+
+type fakeBot struct {
+	paused bool
+	trades []store.Trade
+}
+
+func (b *fakeBot) Status() engine.Status {
+	return engine.Status{Mode: "paper", Paused: b.paused, Pairs: []engine.PairStatus{}}
+}
+func (b *fakeBot) Candles(p string) ([]exchange.Candle, bool) {
+	return []exchange.Candle{{Time: time.Unix(900, 0), Open: 1, High: 3, Low: 1, Close: 2, Volume: 5}}, p == "btc_idr"
+}
+func (b *fakeBot) Trades() []store.Trade  { return b.trades }
+func (b *fakeBot) SetPaused(v bool) error { b.paused = v; return nil }
+
+func call(t *testing.T, h http.Handler, method, path string, header map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequest(method, path, nil)
+	for k, v := range header {
+		r.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+var auth = map[string]string{"Authorization": "Bearer " + token}
+
+func TestAuth(t *testing.T) {
+	bot := &fakeBot{}
+	h := Handler(bot, token, nil)
+	if w := call(t, h, "GET", "/api/v1/health", nil); w.Code != 200 {
+		t.Errorf("health: %d", w.Code)
+	}
+	for _, p := range []string{"GET /api/v1/status", "GET /api/v1/candles?pair=btc_idr", "GET /api/v1/trades", "POST /api/v1/entries/pause", "POST /api/v1/entries/resume"} {
+		method, path, _ := strings.Cut(p, " ")
+		for _, a := range []string{"", token, "Bearer ", "Bearer salah", "Basic " + token} {
+			if w := call(t, h, method, path, map[string]string{"Authorization": a}); w.Code != 401 {
+				t.Errorf("%s dengan %q: %d", p, a, w.Code)
+			}
+		}
+		if w := call(t, h, method, path, auth); w.Code != 200 {
+			t.Errorf("%s: %d %s", p, w.Code, w.Body)
+		}
+	}
+	if w := call(t, Handler(bot, "", nil), "GET", "/api/v1/status", map[string]string{"Authorization": "Bearer "}); w.Code != 401 {
+		t.Error("token kosong tidak boleh membuka API")
+	}
+}
+
+func TestPauseResume(t *testing.T) {
+	bot := &fakeBot{}
+	h := Handler(bot, token, nil)
+	if w := call(t, h, "GET", "/api/v1/entries/pause", auth); w.Code != 405 || bot.paused {
+		t.Errorf("GET tidak boleh mengubah keadaan: %d", w.Code)
+	}
+	if call(t, h, "POST", "/api/v1/entries/pause", auth); !bot.paused {
+		t.Error("tidak terjeda")
+	}
+	if call(t, h, "POST", "/api/v1/entries/resume", auth); bot.paused {
+		t.Error("tidak dilanjutkan")
+	}
+}
+
+func TestCORS(t *testing.T) {
+	h := Handler(&fakeBot{}, token, []string{"http://localhost:5173"})
+	for origin, want := range map[string]string{"http://localhost:5173": "http://localhost:5173", "https://jahat.example": "", "": ""} {
+		w := call(t, h, "OPTIONS", "/api/v1/status", map[string]string{"Origin": origin})
+		if got := w.Header().Get("Access-Control-Allow-Origin"); got != want || w.Code != 204 {
+			t.Errorf("%q: %d %q", origin, w.Code, got)
+		}
+	}
+}
+
+func TestCandlesAndTrades(t *testing.T) {
+	bot := &fakeBot{trades: []store.Trade{{ID: "1", PnL: 10}, {ID: "2", PnL: -4}, {ID: "3", PnL: 1}}}
+	h := Handler(bot, token, nil)
+	if w := call(t, h, "GET", "/api/v1/candles?pair=x", auth); w.Code != 404 {
+		t.Errorf("pair asing: %d", w.Code)
+	}
+	if b := call(t, h, "GET", "/api/v1/candles?pair=btc_idr", auth).Body.String(); b != `[{"time":900,"open":1,"high":3,"low":1,"close":2,"volume":5}]` {
+		t.Error(b)
+	}
+	var l tradeList
+	json.Unmarshal(call(t, h, "GET", "/api/v1/trades?limit=2", auth).Body.Bytes(), &l)
+	if l.Total != 3 || l.Wins != 2 || l.PnL != 7 || len(l.Trades) != 2 || l.Trades[0].ID != "3" {
+		t.Errorf("%+v", l)
+	}
+	for _, v := range []string{"0", "-1", "abc", "1001"} {
+		if w := call(t, h, "GET", "/api/v1/trades?limit="+v, auth); w.Code != 400 {
+			t.Errorf("limit=%s: %d", v, w.Code)
+		}
+	}
+	if b := call(t, Handler(&fakeBot{}, token, nil), "GET", "/api/v1/trades", auth).Body.String(); !strings.Contains(b, `"trades":[]`) {
+		t.Errorf("riwayat kosong harus berupa array: %s", b)
+	}
+}
+
+// Field JSON setiap tipe harus sama persis dengan daftar required pada kontrak,
+// karena tipe di repo frontend dihasilkan dari file itu.
+func TestOpenAPIMatchesTypes(t *testing.T) {
+	raw, err := os.ReadFile("../../docs/openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, schemas, _ := strings.Cut(string(raw), "\n  schemas:\n")
+	st := reflect.TypeOf(engine.Status{})
+	field := func(t reflect.Type, name string) reflect.Type {
+		f, _ := t.FieldByName(name)
+		return f.Type
+	}
+	ps := reflect.TypeOf(engine.PairStatus{})
+	for name, typ := range map[string]reflect.Type{
+		"Status": st, "Day": field(st, "Day"), "PairStatus": ps, "Signal": field(ps, "Signal"),
+		"Position": reflect.TypeOf(engine.PositionStatus{}), "Entry": reflect.TypeOf(engine.EntryStatus{}),
+		"Candle": reflect.TypeOf(candle{}), "TradeList": reflect.TypeOf(tradeList{}), "Trade": reflect.TypeOf(store.Trade{}),
+	} {
+		m := regexp.MustCompile(`(?s)(?:^|\n)    ` + name + `:\n.*?required: \[([^\]]*)\]`).FindStringSubmatch(schemas)
+		if m == nil {
+			t.Errorf("skema %s tidak ada", name)
+			continue
+		}
+		want := strings.Split(m[1], ", ")
+		var got []string
+		for i := range typ.NumField() {
+			got = append(got, typ.Field(i).Tag.Get("json"))
+		}
+		slices.Sort(want)
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: Go %v, kontrak %v", name, got, want)
+		}
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"safe-mode/internal/api"
 	"safe-mode/internal/config"
 	"safe-mode/internal/engine"
 	"safe-mode/internal/exchange"
@@ -69,6 +70,16 @@ func run() error {
 	log.Printf("mode %s, pair %v, candle %d menit, TP %.2f%%, SL %.2f%%", cfg.Mode(), cfg.Pairs, cfg.Timeframe, cfg.TakeProfitPct, cfg.StopLossPct)
 	if !cfg.DryRun {
 		log.Print("PERHATIAN: mode live, order memakai uang sungguhan")
+	}
+	if cfg.APIToken == "" {
+		log.Print("API dashboard nonaktif karena API_TOKEN kosong")
+	} else {
+		done, err := api.Serve(ctx, cfg.APIAddr, api.Handler(eng, cfg.APIToken, cfg.CORSOrigins))
+		if err != nil {
+			return err
+		}
+		defer func() { stop(); <-done }()
+		log.Printf("API dashboard di http://%s", cfg.APIAddr)
 	}
 	eng.Run(ctx)
 	log.Print("bot berhenti dengan rapi")

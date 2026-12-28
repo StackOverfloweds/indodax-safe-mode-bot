@@ -131,6 +131,22 @@ func Rejected(err error) bool {
 	return errors.Is(err, ErrInvalidOrder) || errors.As(err, &api)
 }
 
+// Unknown bernilai true bila bursa menjawab bahwa order tidak dikenal. Gangguan akses
+// (batas request, kredensial, nonce) bukan bukti bahwa order tidak ada.
+func Unknown(err error) bool {
+	var api *APIError
+	if !errors.As(err, &api) {
+		return false
+	}
+	text := strings.ToLower(api.Code + " " + api.Message)
+	for _, s := range []string{"too_many", "too many", "credential", "nonce", "permission", "maintenance", "timestamp"} {
+		if strings.Contains(text, s) {
+			return false
+		}
+	}
+	return true
+}
+
 var clientIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,36}$`)
 
 // Validate memeriksa order terhadap aturan pair sebelum dikirim.

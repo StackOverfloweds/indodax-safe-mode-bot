@@ -8,66 +8,83 @@ import (
 	"safe-mode/internal/strategy"
 )
 
-var policy = Policy{TakeProfitPct: 7, StopLossPct: 4, MaxDailyLossPct: 5, MaxPositionPct: 100, MinModal: 20000,
-	SplitA: 60, SplitB: 40, BuyCooldown: 2 * time.Minute, SellCooldown: 5 * time.Minute, EntryTTL: 15 * time.Minute}
+var policy = Policy{StopATR: 5, RiskPct: 4, MaxDailyLossPct: 5, MaxPositionPct: 100, MinModal: 20000,
+	BuyCooldown: 2 * time.Minute, SellCooldown: 5 * time.Minute, EntryTTL: 15 * time.Minute}
 
 var btc = exchange.Rules{Pair: "btc_idr", PriceTick: 1000, QtyStep: 1e-8, MinNotional: 10000, MinQty: 1.1e-5, Tradable: true}
 
 func TestExit(t *testing.T) {
-	sell := strategy.Signal{Action: strategy.StrongSell}
+	sell := strategy.Signal{Ready: true, Action: strategy.Sell}
+	withTP := policy
+	withTP.TakeProfitPct = 7
 	for name, tc := range map[string]struct {
+		p    Policy
 		bid  float64
 		sig  strategy.Signal
 		want Reason
 	}{
-		"-0,8% belum SL":         {99.2, strategy.Signal{}, None},
-		"tepat SL":               {96, strategy.Signal{}, StopLoss},
-		"jauh di bawah SL":       {50, sell, StopLoss},
-		"tepat TP":               {107, strategy.Signal{}, TakeProfit},
-		"rugi dan strong sell":   {99, sell, SmartExit},
-		"untung dan strong sell": {101, sell, None},
-		"harga rusak":            {0, sell, None},
+		"di atas stop":        {policy, 90.1, strategy.Signal{}, None},
+		"tepat stop":          {policy, 90, strategy.Signal{}, StopLoss},
+		"stop didahulukan":    {policy, 50, sell, StopLoss},
+		"tren berakhir, rugi": {policy, 99, sell, TrendExit},
+		"tren berakhir, laba": {policy, 150, sell, TrendExit},
+		"TP nonaktif":         {policy, 1000, strategy.Signal{}, None},
+		"TP aktif":            {withTP, 107, strategy.Signal{}, TakeProfit},
+		"sinyal jual basi":    {policy, 99, strategy.Signal{Action: strategy.Sell}, None},
+		"harga rusak":         {policy, 0, sell, None},
 	} {
-		if got := policy.Exit(100, tc.bid, tc.sig); got != tc.want {
+		if got := tc.p.Exit(100, 90, tc.bid, tc.sig); got != tc.want {
 			t.Errorf("%s: %q, mau %q", name, got, tc.want)
 		}
 	}
 }
 
 func TestPlan(t *testing.T) {
-	const bid = 895004000
-	total := func(ls []Leg) (sum float64) {
-		for i, l := range ls {
-			q := exchange.OrderRequest{ClientID: "x", Pair: "btc_idr", Side: exchange.Buy, Type: exchange.Limit, Price: l.Price, Qty: l.Qty}
-			if err := btc.Validate(q); err != nil {
-				t.Errorf("leg %d ditolak bursa: %v", i, err)
-			}
-			if l.Price >= bid {
-				t.Errorf("leg %d di atas bid", i)
-			}
-			sum += l.Price * l.Qty
-		}
-		return sum
-	}
+	tick := exchange.Ticker{Bid: 894_999_000, Ask: 895_000_000}
+	// ATR 2% -> jarak stop 10% -> posisi 40% dari jatah agar rugi maksimal 4%.
+	sig := strategy.Signal{Ready: true, Close: 895_000_000, ATR: 17_900_000}
 	for name, tc := range map[string]struct {
-		free, modal, pct float64
-		legs             int
-		budget           float64
+		share, free, scale float64
+		change             func(*Policy, *strategy.Signal)
+		want               float64
 	}{
-		"split":                  {1_000_000, 0, 100, 2, 1_000_000},
-		"modal tetap":            {1_000_000, 200_000, 100, 2, 200_000},
-		"modal di atas saldo":    {100_000, 200_000, 100, 2, 100_000},
-		"persen posisi":          {1_000_000, 0, 25, 2, 250_000},
-		"B terlalu kecil":        {40_000, 0, 100, 1, 40_000},
-		"di bawah modal minimum": {19_999, 0, 100, 0, 0},
+		"risiko 4%":            {1_000_000, 1_000_000, 1, nil, 400_000},
+		"saldo kurang":         {1_000_000, 150_000, 1, nil, 150_000},
+		"diperkecil":           {1_000_000, 1_000_000, 0.5, nil, 200_000},
+		"skala tidak membesar": {1_000_000, 1_000_000, 9, nil, 400_000},
+		"modal tetap":          {1_000_000, 1_000_000, 1, func(p *Policy, _ *strategy.Signal) { p.Modal = 500_000 }, 200_000},
+		"volatilitas rendah":   {1_000_000, 1_000_000, 1, func(_ *Policy, s *strategy.Signal) { s.ATR = 895_000 }, 1_000_000},
+		"terlalu kecil":        {40_000, 40_000, 1, nil, 0},
+		"terlalu bergejolak":   {1e9, 1e9, 1, func(_ *Policy, s *strategy.Signal) { s.ATR = 90_000_000 }, 0},
+		"harga sudah lari":     {1e9, 1e9, 1, func(_ *Policy, s *strategy.Signal) { s.Close = 880_000_000 }, 0},
+		"skala nol":            {1e9, 1e9, 0, nil, 0},
 	} {
-		p := policy
-		p.Modal, p.MaxPositionPct = tc.modal, tc.pct
-		legs := p.Plan(tc.free, bid, btc)
-		sum := total(legs)
-		if len(legs) != tc.legs || sum > tc.budget || sum < tc.budget*0.999 {
-			t.Errorf("%s: %d leg senilai %.0f, mau %d senilai %.0f", name, len(legs), sum, tc.legs, tc.budget)
+		p, s := policy, sig
+		if tc.change != nil {
+			tc.change(&p, &s)
 		}
+		o, why := p.Plan(tc.share, tc.free, tick, s, tc.scale, btc)
+		got := o.Price * o.Qty
+		if got > tc.want+1e-6 || got < tc.want*0.999 || (why == "") != (tc.want > 0) {
+			t.Errorf("%s: Rp%.0f (%s), mau Rp%.0f", name, got, why, tc.want)
+		}
+		if tc.want == 0 {
+			continue
+		}
+		q := exchange.OrderRequest{ClientID: "x", Pair: "btc_idr", Side: exchange.Buy, Type: exchange.Limit, Price: o.Price, Qty: o.Qty}
+		if err := btc.Validate(q); err != nil {
+			t.Errorf("%s: ditolak bursa: %v", name, err)
+		}
+		if loss := (tick.Ask - o.Stop) * o.Qty; tc.share >= 1_000_000 && p.Modal == 0 && loss > tc.share*0.041 {
+			t.Errorf("%s: risiko Rp%.0f terlalu besar", name, loss)
+		}
+	}
+	coarse := btc
+	coarse.PriceTick = 50_000_000
+	tick.Ask = 900_000_000
+	sig.Close = 900_000_000
+	if o, why := policy.Plan(1e6, 1e6, tick, sig, 1, coarse); why != "" || o.Price < tick.Ask {
+		t.Errorf("order tidak akan terisi: %+v %s", o, why)
 	}
 }
 

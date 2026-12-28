@@ -21,7 +21,14 @@ import (
 	"safe-mode/internal/exchange"
 )
 
-const maxBody = 8 << 20
+const (
+	maxBody = 8 << 20
+	// Indodax membatasi API publik 180 permintaan per menit dan memblokir IP sekitar
+	// 30 menit bila terlampaui. Jarak ini setara 100 per menit, menyisakan ruang untuk
+	// program lain (misalnya backtest) dari IP yang sama.
+	publicInterval = 600 * time.Millisecond
+	publicBurst    = 15
+)
 
 // Client memenuhi exchange.Exchange. Tanpa API key, hanya data publik yang bisa dipakai.
 type Client struct {
@@ -32,6 +39,13 @@ type Client struct {
 	// mu membuat request privat berurutan: nonce harus tiba dalam urutan naik.
 	mu    sync.Mutex
 	nonce int64
+
+	// SellTax ditambahkan ke Rules karena API tidak melaporkan pajak (pecahan nilai jual).
+	SellTax float64
+
+	limitMu sync.Mutex
+	nextGet time.Time // jadwal permintaan berikutnya; boleh tertinggal sebesar burst
+	blocked time.Time // tidak mengirim apa pun sampai waktu ini
 
 	rulesMu sync.Mutex
 	rules   map[string]cachedRules
@@ -68,7 +82,37 @@ func (n *number) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// waitTurn menahan permintaan publik agar tidak melampaui batas bursa.
+func (c *Client) waitTurn(ctx context.Context) error {
+	c.limitMu.Lock()
+	now := time.Now()
+	if left := c.blocked.Sub(now); left > 0 {
+		c.limitMu.Unlock()
+		return fmt.Errorf("API publik Indodax memblokir IP ini, sisa %s", left.Round(time.Second))
+	}
+	if earliest := now.Add(-publicBurst * publicInterval); c.nextGet.Before(earliest) {
+		c.nextGet = earliest
+	}
+	c.nextGet = c.nextGet.Add(publicInterval)
+	wait := c.nextGet.Sub(now)
+	c.limitMu.Unlock()
+	if wait <= 0 {
+		return ctx.Err()
+	}
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
 func (c *Client) get(ctx context.Context, path string, out any) error {
+	if err := c.waitTurn(ctx); err != nil {
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.publicURL+path, nil)
 	if err != nil {
 		return err
@@ -81,6 +125,16 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if err != nil {
 		return err
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		secs, err := strconv.Atoi(resp.Header.Get("Retry-After"))
+		if err != nil || secs < 1 || secs > 3600 {
+			secs = 60
+		}
+		c.limitMu.Lock()
+		c.blocked = time.Now().Add(time.Duration(secs) * time.Second)
+		c.limitMu.Unlock()
+		return fmt.Errorf("API publik Indodax memblokir IP ini selama %d detik", secs)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("GET %s: HTTP %d", path, resp.StatusCode)
@@ -125,12 +179,15 @@ func (c *Client) Ticker(ctx context.Context, pair string) (exchange.Ticker, erro
 }
 
 // chunk adalah rentang aman per permintaan candle. Indodax memotong diam-diam ke
-// 9 hari terakhir (27 hari untuk timeframe 30 menit ke atas).
+// 9 hari terakhir (27 hari untuk 30 menit dan 1 jam, lebih dari 200 hari untuk 4 jam).
 func chunk(minutes int) time.Duration {
-	if minutes < 30 {
+	switch {
+	case minutes < 30:
 		return 8 * 24 * time.Hour
+	case minutes < 240:
+		return 25 * 24 * time.Hour
 	}
-	return 25 * 24 * time.Hour
+	return 190 * 24 * time.Hour
 }
 
 // Candles mengembalikan paling banyak limit candle terbaru, urut waktu, termasuk
@@ -218,21 +275,22 @@ func (c *Client) Rules(ctx context.Context, pair string) (exchange.Rules, error)
 	if err := c.get(ctx, "/api/price_increments", &inc); err != nil {
 		return exchange.Rules{}, err
 	}
+	// Satu jawaban memuat semua pair, jadi pair lain tidak perlu meminta lagi.
 	for _, p := range pairs {
-		if p.TickerID != pair {
-			continue
-		}
-		r := exchange.Rules{Pair: pair, PriceTick: float64(inc.Increments[pair]), QtyStep: float64(p.QtyStep),
+		r := exchange.Rules{Pair: p.TickerID, PriceTick: float64(inc.Increments[p.TickerID]), QtyStep: float64(p.QtyStep),
 			MinNotional: float64(p.MinNotional), MinQty: float64(p.MinQty),
-			MakerFee: float64(p.Maker) / 100, TakerFee: float64(p.Taker) / 100,
+			MakerFee: float64(p.Maker) / 100, TakerFee: float64(p.Taker) / 100, SellTax: c.SellTax,
 			Tradable: p.Maintenance == 0 && p.Suspended == 0}
-		if !exchange.Positive(r.PriceTick) || !exchange.Positive(r.QtyStep) {
-			return exchange.Rules{}, fmt.Errorf("aturan harga/jumlah %s tidak tersedia", pair)
+		if exchange.Positive(r.PriceTick) && exchange.Positive(r.QtyStep) {
+			c.rules[p.TickerID] = cachedRules{r, time.Now()}
+		} else {
+			delete(c.rules, p.TickerID)
 		}
-		c.rules[pair] = cachedRules{r, time.Now()}
-		return r, nil
 	}
-	return exchange.Rules{}, fmt.Errorf("pair %s tidak ada di Indodax", pair)
+	if r, ok := c.rules[pair]; ok && time.Since(r.at) < rulesTTL {
+		return r.rules, nil
+	}
+	return exchange.Rules{}, fmt.Errorf("aturan pair %s tidak tersedia di Indodax", pair)
 }
 
 // post mengirim request privat. Body respons tidak pernah dimasukkan ke error

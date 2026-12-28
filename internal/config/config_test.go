@@ -37,11 +37,11 @@ func TestLiveNeedsConfirmation(t *testing.T) {
 func TestInvalidValuesAreRejected(t *testing.T) {
 	for key, val := range map[string]string{
 		"DRY_RUN":              "fals",
-		"STOP_LOSS_PERCENT":    "empat",
+		"STOP_ATR":             "lima",
 		"TAKE_PROFIT_PERCENT":  "NaN",
 		"TRADING_PAIRS":        "btc_idr,btc_idr",
 		"TIMEFRAME_MINUTES":    "7",
-		"SPLIT_A_PERCENT":      "70",
+		"SELL_TAX_PERCENT":     "-1",
 		"MAX_POSITION_PERCENT": "150",
 		"API_TOKEN":            "pendek",
 		"CORS_ORIGINS":         "*",
@@ -53,8 +53,8 @@ func TestInvalidValuesAreRejected(t *testing.T) {
 }
 
 func TestPaperEnvNeverLive(t *testing.T) {
-	c, err := FromEnv(paperEnv(env(map[string]string{"DRY_RUN": "false", "LIVE_CONFIRM": LiveConfirmation, "API_KEY": "k", "API_SECRET": "s", "STOP_LOSS_PERCENT": "3"})))
-	if err != nil || !c.DryRun || c.APIKey != "" || c.APISecret != "" || c.StopLossPct != 3 {
+	c, err := FromEnv(paperEnv(env(map[string]string{"DRY_RUN": "false", "LIVE_CONFIRM": LiveConfirmation, "API_KEY": "k", "API_SECRET": "s", "STOP_ATR": "3"})))
+	if err != nil || !c.DryRun || c.APIKey != "" || c.APISecret != "" || c.StopATR != 3 {
 		t.Fatalf("%+v %v", c, err)
 	}
 }

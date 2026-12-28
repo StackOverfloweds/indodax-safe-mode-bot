@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"safe-mode/internal/exchange"
 )
@@ -231,5 +232,40 @@ func TestErrorsDoNotLeakAccountData(t *testing.T) {
 	c := fake(t, nil, reply(`{"email":"orang@contoh.id"}`))
 	if _, err := c.Balances(ctx); err == nil || strings.Contains(err.Error(), "orang@contoh.id") {
 		t.Errorf("err=%v", err)
+	}
+}
+
+func TestRateLimit(t *testing.T) {
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits++
+		w.Header().Set("Retry-After", "1500")
+		w.WriteHeader(429)
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "", "", "")
+	for range 5 {
+		if _, err := c.Ticker(ctx, "btc_idr"); err == nil {
+			t.Fatal("429 harus error")
+		}
+	}
+	if hits != 1 {
+		t.Errorf("tetap mengirim %d permintaan saat diblokir", hits)
+	}
+
+	c = New(srv.URL, "", "", "")
+	start := time.Now()
+	for range publicBurst + 1 {
+		if err := c.waitTurn(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if d := time.Since(start); d < publicInterval/2 || d > 3*publicInterval {
+		t.Errorf("permintaan setelah burst menunggu %s", d)
+	}
+	short, cancel := context.WithTimeout(ctx, time.Millisecond)
+	defer cancel()
+	if c.waitTurn(short) == nil {
+		t.Error("batas waktu pemanggil diabaikan")
 	}
 }

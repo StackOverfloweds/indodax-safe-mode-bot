@@ -3,8 +3,9 @@
 Bot trading spot otomatis untuk Indodax, ditulis dalam Go. Mengutamakan pengamanan modal:
 posisi dan order selalu bisa dicocokkan ulang setelah gangguan, dan mode bawaannya simulasi.
 
-> **Strategi saat ini rugi di backtest** (lihat [docs/backtest.md](docs/backtest.md)).
-> Gunakan mode simulasi. Trading kripto berisiko; keputusan memakai uang sungguhan ada pada Anda.
+> **Strategi belum terbukti menghasilkan untung.** Di data yang tidak dipakai saat menyetel hasilnya
+> -1,9% (2025) dan +4,4% (2026); lihat [docs/strategi.md](docs/strategi.md). Gunakan mode simulasi.
+> Trading kripto berisiko; keputusan memakai uang sungguhan ada pada Anda.
 
 ## Menjalankan
 
@@ -29,21 +30,20 @@ Semua pengaturan dijelaskan di [.env.example](.env.example).
 
 ## Cara kerja
 
-Setiap beberapa detik, untuk tiap pair:
+Strateginya mengikuti tren pada candle 4 jam di sepuluh koin likuid. Setiap beberapa detik, untuk tiap pair:
 
 1. Baca harga, cocokkan order yang sedang berjalan, baca saldo.
-2. **Punya posisi:** jual dengan market sell bila harga menyentuh TP, menyentuh SL, atau muncul
-   *strong sell* saat posisi rugi (*smart exit*).
-3. **Tidak punya posisi:** pasang dua limit buy (60% di 0,1% dan 40% di 0,3% di bawah bid) bila ada
-   sinyal beli. Order yang tidak terisi dibatalkan setelah 15 menit.
+2. **Punya posisi:** jual dengan market sell bila harga menyentuh stop loss, atau tren berakhir.
+3. **Tidak punya posisi:** beli bila muncul sinyal beli baru.
 
-Sinyal dihitung dari candle yang sudah tutup:
-
-| Sinyal | Syarat |
+| Keputusan | Syarat |
 |---|---|
-| Strong buy | EMA5 > EMA10, histogram MACD > 0, RSI6 < 70 |
-| Weak buy | EMA5 > EMA10, histogram MACD masih ≤ 0 tetapi naik, RSI6 < 70, harga di bawah titik tengah 24 jam |
-| Strong sell | EMA5 < EMA10, histogram MACD < 0, RSI6 > 30 |
+| Beli | Candle tutup di atas harga tertinggi 30 hari dan di atas rata-rata 200 hari |
+| Jual (tren berakhir) | Candle tutup di bawah harga terendah 10 hari |
+| Stop loss | 5 kali ATR (rentang gerak rata-rata) di bawah harga beli |
+
+Modal dibagi rata ke semua pair. Ukuran posisi dihitung agar stop loss merugikan sekitar 4% dari jatah
+pair itu; koin yang lebih bergejolak dibeli lebih sedikit. Sinyal jarang muncul: beberapa kali per koin per tahun.
 
 ### Pengaman
 
@@ -51,12 +51,14 @@ Sinyal dihitung dari candle yang sudah tutup:
 - Setiap order punya ID unik yang disimpan sebelum dikirim, sehingga tidak terkirim dua kali.
 - Bot hanya menjual koin yang dibelinya sendiri.
 - Pembelian baru berhenti bila rugi terealisasi hari itu (WIB) mencapai `MAX_DAILY_LOSS_PERCENT`.
+- Sinyal jual yang muncul saat bot mati tetap dijalankan begitu bot hidup lagi.
+- Permintaan ke API publik dibatasi agar IP tidak diblokir Indodax.
 - Lonjakan harga di atas 10% harus terlihat dua kali sebelum dipercaya.
 
 ### Batasan
 
-- **TP/SL dipantau bot, bukan dipasang di bursa. Saat bot mati, posisi tidak terlindungi.**
-- SL dieksekusi sebagai market sell, jadi harga jual bisa lebih buruk dari batasnya.
+- **Stop loss dipantau bot, bukan dipasang di bursa. Saat bot mati, posisi tidak terlindungi.**
+- Stop loss dieksekusi sebagai market sell, jadi harga jual bisa lebih buruk dari batasnya.
 - Simulasi selalu mengisi order secara penuh dan mengabaikan kedalaman pasar.
 
 ## API dashboard
@@ -79,8 +81,9 @@ dibuka ke jaringan, pasang reverse proxy HTTPS.
 | `cmd/backtest` | Uji strategi pada data historis |
 | `internal/config` | Konfigurasi dan validasinya |
 | `internal/exchange` | Kontrak bursa, klien Indodax, bursa simulasi |
-| `internal/indicator`, `internal/strategy` | Indikator dan sinyal |
-| `internal/risk` | TP/SL, ukuran posisi, batas rugi |
+| `internal/strategy` | Sinyal |
+| `internal/history` | Cache candle di `data/candles` |
+| `internal/risk` | Stop loss, ukuran posisi, batas rugi |
 | `internal/engine` | Siklus trading |
 | `internal/store` | State dan riwayat trade di `data/` |
 | `internal/api` | REST API untuk dashboard |

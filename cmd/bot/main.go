@@ -42,15 +42,20 @@ func run() error {
 		return err
 	}
 
+	tax := cfg.SellTaxPct / 100
 	var ex exchange.Exchange
 	if cfg.DryRun {
 		// API key tidak diteruskan, sehingga mode simulasi mustahil mengirim order.
-		ex, err = paper.New(indodax.New(cfg.PublicURL, cfg.TapiURL, "", ""), filepath.Join(cfg.DataDir, "paper.json"), cfg.PaperBalance)
+		public := indodax.New(cfg.PublicURL, cfg.TapiURL, "", "")
+		public.SellTax = tax
+		ex, err = paper.New(public, filepath.Join(cfg.DataDir, "paper.json"), cfg.PaperBalance)
 		if err != nil {
 			return err
 		}
 	} else {
-		ex = indodax.New(cfg.PublicURL, cfg.TapiURL, cfg.APIKey, cfg.APISecret)
+		private := indodax.New(cfg.PublicURL, cfg.TapiURL, cfg.APIKey, cfg.APISecret)
+		private.SellTax = tax
+		ex = private
 	}
 
 	tg := notify.NewTelegram("https://api.telegram.org", cfg.TelegramToken, cfg.TelegramChatID)
@@ -67,7 +72,10 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	log.Printf("mode %s, pair %v, candle %d menit, TP %.2f%%, SL %.2f%%", cfg.Mode(), cfg.Pairs, cfg.Timeframe, cfg.TakeProfitPct, cfg.StopLossPct)
+	log.Printf("mode %s, pair %v, candle %d menit, stop %.1f ATR, risiko %.1f%% per posisi", cfg.Mode(), cfg.Pairs, cfg.Timeframe, cfg.StopATR, cfg.RiskPct)
+	if cfg.Timeframe != 240 {
+		log.Print("PERHATIAN: strategi hanya diuji pada candle 240 menit")
+	}
 	if !cfg.DryRun {
 		log.Print("PERHATIAN: mode live, order memakai uang sungguhan")
 	}

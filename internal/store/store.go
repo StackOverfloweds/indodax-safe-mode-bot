@@ -45,6 +45,7 @@ type ExitOrder struct {
 	RefPrice float64     `json:"ref_price"` // bid saat dikirim
 	Reason   risk.Reason `json:"reason"`
 	Accepted bool        `json:"accepted"`
+	Misses   int         `json:"misses"`
 }
 
 type Pair struct {

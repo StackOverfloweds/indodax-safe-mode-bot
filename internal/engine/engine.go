@@ -414,28 +414,54 @@ func (e *Engine) exit(ctx context.Context, pair string, rules exchange.Rules, bi
 	return errors.Join(append(errs, e.syncExit(ctx, pair, rules))...)
 }
 
+func (e *Engine) sendExit(ctx context.Context, pair string) error {
+	x := e.st.Pairs[pair].Exit
+	_, err := e.ex.Place(ctx, exchange.OrderRequest{ClientID: x.ClientID, Pair: pair, Side: exchange.Sell,
+		Type: exchange.Market, Qty: x.Qty})
+	if err == nil {
+		x.Accepted = true
+		return e.save()
+	}
+	return err
+}
+
+// placeExit mengirim order jual untuk pertama kali. Hanya di sini penolakan membuktikan
+// bahwa tidak ada order yang masuk.
 func (e *Engine) placeExit(ctx context.Context, pair string) error {
-	p := e.st.Pairs[pair]
-	_, err := e.ex.Place(ctx, exchange.OrderRequest{ClientID: p.Exit.ClientID, Pair: pair, Side: exchange.Sell,
-		Type: exchange.Market, Qty: p.Exit.Qty})
-	switch {
-	case err == nil:
-		p.Exit.Accepted = true
-	case exchange.Rejected(err):
-		p.Exit = nil // dicoba lagi pada siklus berikutnya dengan jumlah terbaru
-	default:
-		return fmt.Errorf("market sell belum pasti: %w", err)
+	err := e.sendExit(ctx, pair)
+	if exchange.Rejected(err) {
+		e.st.Pairs[pair].Exit = nil // dicoba lagi pada siklus berikutnya dengan jumlah terbaru
+		return errors.Join(fmt.Errorf("market sell ditolak: %w", err), e.save())
 	}
 	if err != nil {
-		err = fmt.Errorf("market sell ditolak: %w", err)
+		return fmt.Errorf("market sell belum pasti: %w", err)
+	}
+	return nil
+}
+
+// resendExit mengirim ulang dengan ID yang sama, sehingga bursa menolak bila order
+// pertama sebenarnya sudah masuk. Penolakan di sini tidak membuktikan apa pun: saldo
+// bisa kurang justru karena order pertama sudah terisi. Order baru dilupakan setelah
+// berkali-kali dinyatakan tidak ada.
+func (e *Engine) resendExit(ctx context.Context, pair string, lookup error) error {
+	p := e.st.Pairs[pair]
+	err := e.sendExit(ctx, pair)
+	if err == nil || !exchange.Rejected(err) {
+		return err
+	}
+	err = fmt.Errorf("pengiriman ulang market sell ditolak: %w", err)
+	if !exchange.NotFound(lookup) {
+		return err
+	}
+	p.Exit.Misses++
+	if p.Exit.Misses >= maxMisses && e.notOpen(ctx, pair, p.Exit.ClientID) {
+		p.Exit = nil
 	}
 	return errors.Join(err, e.save())
 }
 
-// syncExit mencocokkan order jual. Pengiriman ulang memakai ID yang sama, sehingga
-// bursa menolak bila order pertama sebenarnya sudah masuk. Karena aman diulang,
-// penolakan apa pun saat memeriksa boleh memicu pengiriman ulang; menunggu justru
-// berisiko membuat stop loss macet.
+// syncExit mencocokkan order jual. Penolakan apa pun saat memeriksa boleh memicu
+// pengiriman ulang karena aman diulang; menunggu justru bisa membuat stop loss macet.
 func (e *Engine) syncExit(ctx context.Context, pair string, rules exchange.Rules) error {
 	p := e.st.Pairs[pair]
 	x := p.Exit
@@ -444,7 +470,7 @@ func (e *Engine) syncExit(ctx context.Context, pair string, rules exchange.Rules
 		if x.Accepted || !exchange.Rejected(err) {
 			return err
 		}
-		if err := e.placeExit(ctx, pair); err != nil {
+		if err := e.resendExit(ctx, pair, err); err != nil {
 			return err
 		}
 		if got, err = e.ex.OrderByClientID(ctx, pair, x.ClientID); err != nil {
@@ -518,11 +544,14 @@ func newID(side string) string {
 	return "sm-" + side + "-" + hex.EncodeToString(b[:])
 }
 
-// price memformat rupiah dengan pemisah ribuan; koin murah tetap menampilkan desimal.
+// price memformat rupiah dengan pemisah ribuan; koin murah menampilkan desimal.
 func price(v float64) string {
 	digits := 0
-	if math.Abs(v) < 100 {
-		digits = 4
+	switch a := math.Abs(v); {
+	case a < 1:
+		digits = 6
+	case a < 1000:
+		digits = 2
 	}
 	s := strconv.FormatFloat(math.Abs(v), 'f', digits, 64)
 	whole, frac := s, ""

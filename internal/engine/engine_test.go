@@ -47,6 +47,7 @@ type faulty struct {
 	placeLost bool   // order tidak sampai, jawaban juga tidak
 	replyLost bool   // order masuk, tetapi jawabannya hilang
 	lookup    error  // jawaban paksa untuk OrderByClientID
+	reject    error  // penolakan paksa untuk Place
 	hide      string // "nol": saldo btc 0, "hilang": btc tidak ada di jawaban
 	sells     int    // market sell yang benar-benar diterima
 }
@@ -82,6 +83,9 @@ func (f *faulty) Cancel(ctx context.Context, p, id string) error {
 func (f *faulty) Place(ctx context.Context, q exchange.OrderRequest) (string, error) {
 	if f.down || f.placeLost {
 		return "", errNet
+	}
+	if f.reject != nil {
+		return "", f.reject
 	}
 	id, err := f.Exchange.Place(ctx, q)
 	if err == nil && q.Side == exchange.Sell {
@@ -447,7 +451,7 @@ func TestRemovedPairWithPositionIsRefused(t *testing.T) {
 }
 
 func TestPriceFormat(t *testing.T) {
-	for v, want := range map[float64]string{895004000: "895.004.000", -1234: "-1.234", 999: "999", 12.5: "12,5000"} {
+	for v, want := range map[float64]string{895004000: "895.004.000", -1234: "-1.234", 999: "999,00", 12.5: "12,50", 0.0012: "0,001200"} {
 		if got := price(v); got != want {
 			t.Errorf("price(%v) = %q, mau %q", v, got, want)
 		}
@@ -520,4 +524,44 @@ func TestHaltCancelsPendingEntries(t *testing.T) {
 	if open, _ := r.ex.OpenOrders(context.Background(), pair); len(open) != 0 {
 		t.Errorf("%d limit buy masih terbuka setelah batas rugi tercapai", len(open))
 	}
+}
+
+// Order jual terisi, tetapi jawabannya hilang dan bursa sempat melaporkan "tidak ada".
+// Pengiriman ulang ditolak karena koin sudah terjual; order tidak boleh dilupakan.
+func TestLateSellReportIsNotForgotten(t *testing.T) {
+	r := newRig(t)
+	r.buy()
+	r.ex.replyLost = true
+	r.step(950_000)
+	r.ex.replyLost = false
+	id := r.e.st.Pairs[pair].Exit.ClientID
+	r.ex.lookup = &exchange.APIError{Message: "Order not found"}
+	r.ex.reject = &exchange.APIError{Message: "Insufficient balance."}
+	for range maxMisses - 1 {
+		r.step(950_000)
+	}
+	if x := r.e.st.Pairs[pair].Exit; x == nil || x.ClientID != id {
+		t.Fatalf("order jual dilupakan: %+v", x)
+	}
+	r.ex.lookup, r.ex.reject = nil, nil
+	r.step(950_000)
+	r.wantPosition(false)
+	r.wantTrade(risk.StopLoss)
+}
+
+// Bila order pertama memang tidak pernah masuk, stop loss tidak boleh macet.
+func TestRejectedResendEventuallyRetries(t *testing.T) {
+	r := newRig(t)
+	r.buy()
+	r.ex.placeLost = true
+	r.step(950_000)
+	r.ex.placeLost = false
+	r.ex.reject = &exchange.APIError{Message: "Insufficient balance."}
+	for range maxMisses {
+		r.step(950_000)
+	}
+	r.ex.reject = nil
+	r.step(950_000)
+	r.wantPosition(false)
+	r.wantTrade(risk.StopLoss)
 }

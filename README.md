@@ -26,13 +26,15 @@ make stop      # membatalkan order beli yang belum terisi, lalu berhenti
 Mode simulasi memakai harga pasar asli dengan saldo dan order virtual, tanpa API key.
 
 Bila `API_KEY` dan `API_SECRET` diisi, dashboard juga menampilkan saldo akun Indodax asli. Bot hanya
-membacanya tiap menit; selama simulasi tidak ada order yang dikirim. Cukup pakai key dengan izin melihat info.
+membacanya tiap menit; selama simulasi tidak ada order yang dikirim. Pakai key
+[Trade API v2](https://indodax.com/trade_api) dengan izin Reading saja.
 
 ### Mode live
 
 Memasang order dengan uang sungguhan. Selain `DRY_RUN=false`, isi `API_KEY`, `API_SECRET`, dan
 `LIVE_CONFIRM=SAYA_PAHAM_RISIKONYA`. Tanpa konfirmasi itu bot menolak berjalan. Jangan aktifkan
-izin withdraw pada API key.
+izin withdraw pada API key. Mode live masih memakai API lama (`/tapi`), sehingga key Trade API v2 belum
+bisa dipakai di sini.
 
 Semua pengaturan dijelaskan di [.env.example](.env.example).
 

@@ -20,6 +20,9 @@ type Status struct {
 	IDRFree   float64      `json:"idr_free"`
 	IDRHeld   float64      `json:"idr_held"`
 	Equity    float64      `json:"equity"`
+	Wallet    []Asset      `json:"wallet"` // IDR dulu, lalu koin; kosong sebelum saldo terbaca
+	Slot      float64      `json:"slot"`   // modal terbesar per koin
+	Cycle     Cycle        `json:"cycle"`
 	Day       risk.Day     `json:"day"`
 	Pairs     []PairStatus `json:"pairs"`
 }
@@ -59,9 +62,11 @@ type EntryStatus struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-func (e *Engine) publish(free, held float64) {
+func (e *Engine) publish(bal map[string]exchange.Balance) {
+	idr, wallet := bal["idr"], e.wallet(bal)
 	e.snapMu.Lock()
-	e.snap.IDRFree, e.snap.IDRHeld = free, held
+	e.snap.IDRFree, e.snap.IDRHeld, e.snap.Wallet = idr.Free, idr.Held, wallet
+	e.snap.Slot = e.slot(idr.Total())
 	e.snapMu.Unlock()
 	e.refreshSnapshot()
 }

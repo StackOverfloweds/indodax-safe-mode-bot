@@ -75,6 +75,8 @@ type Engine struct {
 	// Setelah layanan prediksi gagal, semua pair menunggu sampai adviseAt.
 	adviseAt   time.Time
 	adviseDown bool
+	// moved menandai saldo berubah oleh order sehingga perlu dibaca ulang.
+	moved bool
 	// blockedUntil diisi selama bursa memblokir IP ini.
 	blockedUntil time.Time
 
@@ -83,6 +85,8 @@ type Engine struct {
 	chart  map[string][]exchange.Candle
 	ticks  map[string][]Tick
 	events []Event
+	steps  []Step
+	seq    int64
 }
 
 // memory adalah data per pair yang tidak perlu disimpan.
@@ -117,8 +121,9 @@ func New(cfg Config, ex exchange.Exchange, db *store.Store, st store.State, n No
 			return nil, fmt.Errorf("%s masih punya posisi atau order milik bot; masukkan kembali ke TRADING_PAIRS", name)
 		}
 	}
-	e.snap = Status{Mode: cfg.Mode, Timeframe: cfg.Timeframe, StartedAt: e.now()}
-	e.publish(0, 0)
+	e.snap = Status{Mode: cfg.Mode, Timeframe: cfg.Timeframe, StartedAt: e.now(), Wallet: []Asset{},
+		Cycle: Cycle{IntervalMS: cfg.Interval.Milliseconds()}}
+	e.refreshSnapshot()
 	return e, nil
 }
 
@@ -139,13 +144,35 @@ func (e *Engine) Run(ctx context.Context) {
 
 // Step memproses setiap pair satu kali.
 func (e *Engine) Step(ctx context.Context) {
+	start := time.Now()
+	failed := 0
 	for _, pair := range e.cfg.Pairs {
 		c, cancel := context.WithTimeout(ctx, stepTimeout)
 		err := e.stepPair(c, pair)
 		cancel()
 		e.report(pair, err)
+		if err != nil {
+			failed++
+		}
 	}
 	e.trackEquity()
+	e.finishCycle(time.Since(start), failed)
+}
+
+func (e *Engine) finishCycle(took time.Duration, failed int) {
+	e.snapMu.Lock()
+	e.snap.Cycle.Count++
+	e.snap.Cycle.FinishedAt, e.snap.Cycle.DurationMS = e.now(), took.Milliseconds()
+	free, held := e.snap.IDRFree, e.snap.IDRHeld
+	e.snapMu.Unlock()
+	if failed < len(e.cfg.Pairs) {
+		e.trace("balance", "", "Saldo Rp%s bebas, Rp%s tertahan order", price(free), price(held))
+	}
+	result := fmt.Sprintf("%d koin diperiksa", len(e.cfg.Pairs))
+	if failed > 0 {
+		result = fmt.Sprintf("%d dari %d koin gagal diperiksa", failed, len(e.cfg.Pairs))
+	}
+	e.trace("cycle", "", "Siklus selesai: %s dalam %s detik", result, strings.Replace(fmt.Sprintf("%.1f", took.Seconds()), ".", ",", 1))
 }
 
 func (e *Engine) report(pair string, err error) {
@@ -155,6 +182,7 @@ func (e *Engine) report(pair string, err error) {
 		m.lastError = err.Error()
 		if !blocked.Until.Equal(e.blockedUntil) {
 			e.blockedUntil = blocked.Until
+			e.trace("error", "", "%v", blocked)
 			e.say("warn", "", "%v. Bot melanjutkan sendiri setelahnya; selama itu stop loss tidak terpantau", blocked)
 		}
 		e.refreshSnapshot()
@@ -173,6 +201,7 @@ func (e *Engine) report(pair string, err error) {
 		m.failures++
 		m.lastError = err.Error()
 		log.Printf("[%s] %v", pair, err)
+		e.trace("error", pair, "%v", err)
 		if m.failures == alertAfter {
 			e.say("warn", pair, "%s: %d siklus gagal berturut-turut. Terakhir: %v", pair, m.failures, err)
 		}
@@ -210,6 +239,7 @@ func (e *Engine) stepPair(ctx context.Context, pair string) error {
 	}
 	m.ticker = tick
 	e.addTick(pair, tick.Last)
+	e.trace("price", pair, "Harga Rp%s, tawaran beli Rp%s, tawaran jual Rp%s", price(tick.Last), price(tick.Bid), price(tick.Ask))
 	rules, err := e.ex.Rules(ctx, pair)
 	if err != nil {
 		return fmt.Errorf("aturan pair: %w", err)
@@ -222,6 +252,9 @@ func (e *Engine) stepPair(ctx context.Context, pair string) error {
 			return errors.Join(append(errs, fmt.Errorf("memeriksa order jual: %w", err))...)
 		}
 	}
+	if len(p.Entries) > 0 {
+		e.trace("order", pair, "Memeriksa order beli yang belum terisi")
+	}
 	entriesErr := e.syncEntries(ctx, pair, rules)
 	errs = append(errs, entriesErr)
 
@@ -230,7 +263,8 @@ func (e *Engine) stepPair(ctx context.Context, pair string) error {
 		return errors.Join(append(errs, fmt.Errorf("saldo: %w", err))...)
 	}
 	e.st.Day = e.st.Day.Roll(e.now(), e.equity(bal["idr"].Total()))
-	e.publish(bal["idr"].Free, bal["idr"].Held)
+	e.publish(bal)
+	e.moved = false
 
 	if pos := p.Position; pos != nil {
 		why := e.cfg.Policy.Exit(pos.Entry(), pos.Stop, tick.Bid, m.signal)
@@ -238,16 +272,39 @@ func (e *Engine) stepPair(ctx context.Context, pair string) error {
 			why = risk.TrendExit
 		}
 		if why != risk.None {
-			errs = append(errs, e.exit(ctx, pair, rules, tick.Bid, why))
+			e.trace("guard", pair, "Menjual: %s", reasonText[why])
+			errs = append(errs, e.exit(ctx, pair, rules, tick.Bid, why), e.refreshBalance(ctx))
 			return errors.Join(errs...)
 		}
+		e.trace("guard", pair, "Stop loss Rp%s aman, harga %s di atasnya", price(pos.Stop), percent((tick.Bid/pos.Stop-1)*100))
 	}
 	errs = append(errs, e.cancelStale(ctx, pair))
 	e.consult(ctx, pair)
 	if entriesErr == nil {
 		errs = append(errs, e.enter(ctx, pair, rules, bal["idr"]))
 	}
-	return errors.Join(errs...)
+	err = errors.Join(append(errs, e.refreshBalance(ctx))...)
+	if err == nil {
+		e.traceDecision(pair)
+	}
+	return err
+}
+
+var reasonText = map[risk.Reason]string{risk.TakeProfit: "take profit tercapai", risk.StopLoss: "stop loss tersentuh", risk.TrendExit: "tren berakhir"}
+
+// refreshBalance membaca ulang saldo setelah order, agar dashboard tidak menghitung uang
+// yang sudah menjadi koin dua kali.
+func (e *Engine) refreshBalance(ctx context.Context) error {
+	if !e.moved {
+		return nil
+	}
+	bal, err := e.ex.Balances(ctx)
+	if err != nil {
+		return fmt.Errorf("saldo setelah order: %w", err)
+	}
+	e.moved = false
+	e.publish(bal)
+	return nil
 }
 
 // consult meminta prediksi sekali per candle. Kegagalannya hanya dicatat di log.
@@ -279,6 +336,7 @@ func (e *Engine) consult(ctx context.Context, pair string) {
 	}
 	e.adviseDown = false
 	m.advice = &a
+	e.trace("model", pair, "Prediksi gejolak 7 hari: %s %s dari sekarang", percent((a.VolChange-1)*100), map[bool]string{true: "lebih tinggi", false: "lebih rendah"}[a.VolChange >= 1])
 }
 
 func (e *Engine) equity(idr float64) float64 {
@@ -334,6 +392,7 @@ func (e *Engine) addCandles(pair string, fresh []exchange.Candle) error {
 	if len(all) == 0 || (len(m.candles) > 0 && len(all) == len(m.candles)) {
 		return nil
 	}
+	added := len(all) - len(m.candles)
 	m.candles = all[max(0, len(all)-strategy.Window-catchUp):]
 	for i, c := range m.candles {
 		if p.Position != nil && !p.LastCandle.IsZero() && c.Time.After(p.LastCandle) &&
@@ -342,6 +401,7 @@ func (e *Engine) addCandles(pair string, fresh []exchange.Candle) error {
 		}
 	}
 	m.signal = e.evaluate(m.candles)
+	e.traceSignal(pair, added)
 	e.record("scan", pair, "candle baru dinilai: "+string(m.signal.Action))
 	p.LastCandle = m.candles[len(m.candles)-1].Time
 	return e.save()
@@ -408,6 +468,8 @@ func (e *Engine) enter(ctx context.Context, pair string, rules exchange.Rules, i
 		return errors.Join(fmt.Errorf("order beli: %w", err), e.save())
 	}
 	p.Entries[0].Accepted = true
+	e.moved = true
+	e.trace("order", pair, "Order beli %s maksimal Rp%s dikirim, senilai Rp%s", amount(o.Qty), price(o.Price), price(o.Qty*o.Price))
 	e.say("order", pair, "%s: order beli %s maksimal Rp%s", pair, amount(o.Qty), price(o.Price))
 	// Order biasanya langsung terisi; catat sekarang agar stop segera aktif.
 	return errors.Join(e.save(), e.syncEntries(ctx, pair, rules))
@@ -476,6 +538,8 @@ func (e *Engine) addFill(pair string, o store.EntryOrder, qty, paid, fee float64
 	p.Position.Gross += qty
 	p.Position.Qty += qty * (1 - fee)
 	p.Position.Cost += qty * paid
+	e.moved = true
+	e.trace("order", pair, "Terbeli %s senilai Rp%s", amount(qty), price(qty*paid))
 	e.say("buy", pair, "%s: terbeli %s @ Rp%s, stop loss Rp%s", pair, amount(qty), price(paid), price(p.Position.Stop))
 }
 
@@ -638,6 +702,8 @@ func (e *Engine) syncExit(ctx context.Context, pair string, rules exchange.Rules
 			return fmt.Errorf("mencatat trade: %w", err)
 		}
 		e.st.Day.Realized += t.PnL
+		e.moved = true
+		e.trace("order", pair, "Terjual %s senilai Rp%s", amount(sold), price(sold*t.Exit))
 		if share == 1 {
 			p.Position = nil
 		} else {
@@ -691,9 +757,9 @@ func amount(v float64) string {
 func price(v float64) string {
 	digits := 0
 	switch a := math.Abs(v); {
-	case a < 1:
+	case a > 0 && a < 1:
 		digits = 6
-	case a < 1000:
+	case a > 0 && a < 1000:
 		digits = 2
 	}
 	s := strconv.FormatFloat(math.Abs(v), 'f', digits, 64)

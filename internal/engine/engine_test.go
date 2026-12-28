@@ -764,3 +764,68 @@ func TestDashboardHistory(t *testing.T) {
 		t.Fatalf("ekuitas: %v", eq)
 	}
 }
+
+func TestTraceExplainsCycle(t *testing.T) {
+	r := newRig(t)
+	r.action = strategy.Wait
+	r.step(1_000_000)
+	stages := func(tr Trace) (out []string) {
+		for _, s := range tr.Steps {
+			out = append(out, s.Stage)
+		}
+		return
+	}
+	first := r.e.Trace(0)
+	if got := strings.Join(stages(first), " "); got != "price candle decide balance cycle" {
+		t.Errorf("menunggu: %s", got)
+	}
+	r.action = strategy.Buy
+	r.step(1_000_000)
+	next := r.e.Trace(first.Last)
+	if got := strings.Join(stages(next), " "); !strings.Contains(got, "order order decide") || next.Steps[0].Seq != first.Last+1 {
+		t.Errorf("membeli: %s", got)
+	}
+	r.action = strategy.Wait
+	r.step(1_000_000)
+	if got := strings.Join(stages(r.e.Trace(next.Last)), " "); !strings.Contains(got, "guard decide") {
+		t.Errorf("menahan: %s", got)
+	}
+	if n := len(r.e.Trace(r.e.seq).Steps); n != 0 {
+		t.Errorf("%d langkah lama terkirim ulang", n)
+	}
+	if len(r.e.Trace(r.e.seq+100).Steps) != len(r.e.steps) {
+		t.Error("klien dari bot sebelum restart harus menerima semuanya")
+	}
+	for range maxTrace {
+		r.e.trace("price", pair, "x")
+	}
+	if tr := r.e.Trace(1); len(tr.Steps) != maxTrace {
+		t.Errorf("%d langkah", len(tr.Steps))
+	}
+}
+
+func TestWalletFollowsOrders(t *testing.T) {
+	r := newRig(t)
+	check := func(when string, assets int) {
+		t.Helper()
+		s := r.e.Status()
+		sum := 0.0
+		for _, a := range s.Wallet {
+			sum += (a.Free + a.Held) * a.Price
+		}
+		if len(s.Wallet) != assets || s.Wallet[0].Asset != "idr" || math.Abs(sum-s.Equity) > 1 || s.Equity > 1_000_000 || s.Equity < 900_000 {
+			t.Errorf("%s: saldo %+v, ekuitas %.0f", when, s.Wallet, s.Equity)
+		}
+	}
+	r.buy() // satu siklus: saldo harus sudah mencerminkan pembelian
+	check("setelah beli", 2)
+	if w := r.e.Status().Wallet[1]; w.Asset != "btc" || w.Bot != w.Free || w.Bot <= 0 {
+		t.Errorf("%+v", w)
+	}
+	r.step(949_000)
+	r.wantPosition(false)
+	s := r.e.Status()
+	if s.IDRFree < 900_000 || s.Slot <= 0 {
+		t.Errorf("setelah jual: %+v", s)
+	}
+}

@@ -38,14 +38,18 @@ func (b *fakeBot) Ticks(p string) ([]engine.Tick, bool) { return nil, p == "btc_
 func (b *fakeBot) Events() []engine.Event {
 	return []engine.Event{{Message: "lama"}, {Message: "baru"}}
 }
-func (b *fakeBot) Equity() []store.EquityPoint { return nil }
+func (b *fakeBot) Trace(after int64) engine.Trace { return engine.Trace{Last: after} }
+func (b *fakeBot) Equity() []store.EquityPoint    { return nil }
 
 func TestDashboardData(t *testing.T) {
 	h := Handler(&fakeBot{}, token, nil)
-	for path, want := range map[string]string{"/api/v1/ticks?pair=btc_idr": "[]", "/api/v1/equity": "[]"} {
+	for path, want := range map[string]string{"/api/v1/ticks?pair=btc_idr": "[]", "/api/v1/equity": "[]", "/api/v1/trace?after=7": `{"last":7,"steps":[]}`} {
 		if w := call(t, h, "GET", path, auth); w.Code != 200 || w.Body.String() != want {
 			t.Errorf("%s: %d %s", path, w.Code, w.Body)
 		}
+	}
+	if w := call(t, h, "GET", "/api/v1/trace?after=-1", auth); w.Code != 400 {
+		t.Errorf("after negatif: %d", w.Code)
 	}
 	if w := call(t, h, "GET", "/api/v1/ticks?pair=x", auth); w.Code != 404 {
 		t.Errorf("pair asing: %d", w.Code)
@@ -84,7 +88,7 @@ func TestAuth(t *testing.T) {
 	if w := call(t, h, "GET", "/api/v1/health", nil); w.Code != 200 {
 		t.Errorf("health: %d", w.Code)
 	}
-	for _, p := range []string{"GET /api/v1/status", "GET /api/v1/candles?pair=btc_idr", "GET /api/v1/trades", "GET /api/v1/ticks?pair=btc_idr", "GET /api/v1/events", "GET /api/v1/equity", "POST /api/v1/entries/pause", "POST /api/v1/entries/resume"} {
+	for _, p := range []string{"GET /api/v1/status", "GET /api/v1/candles?pair=btc_idr", "GET /api/v1/trades", "GET /api/v1/ticks?pair=btc_idr", "GET /api/v1/events", "GET /api/v1/equity", "GET /api/v1/trace", "POST /api/v1/entries/pause", "POST /api/v1/entries/resume"} {
 		method, path, _ := strings.Cut(p, " ")
 		for _, a := range []string{"", token, "Bearer ", "Bearer salah", "Basic " + token} {
 			if w := call(t, h, method, path, map[string]string{"Authorization": a}); w.Code != 401 {
@@ -166,7 +170,8 @@ func TestOpenAPIMatchesTypes(t *testing.T) {
 		"Status": st, "Day": field(st, "Day"), "PairStatus": ps, "Signal": field(ps, "Signal"), "Advice": reflect.TypeOf(advisor.Advice{}),
 		"Position": reflect.TypeOf(engine.PositionStatus{}), "Entry": reflect.TypeOf(engine.EntryStatus{}),
 		"Candle": reflect.TypeOf(candle{}), "TradeList": reflect.TypeOf(tradeList{}), "Trade": reflect.TypeOf(store.Trade{}),
-		"Tick": reflect.TypeOf(engine.Tick{}), "Event": reflect.TypeOf(engine.Event{}), "EquityPoint": reflect.TypeOf(store.EquityPoint{}),
+		"Tick": reflect.TypeOf(engine.Tick{}), "Step": reflect.TypeOf(engine.Step{}), "Trace": reflect.TypeOf(engine.Trace{}),
+		"Asset": reflect.TypeOf(engine.Asset{}), "Cycle": reflect.TypeOf(engine.Cycle{}), "Event": reflect.TypeOf(engine.Event{}), "EquityPoint": reflect.TypeOf(store.EquityPoint{}),
 	} {
 		m := regexp.MustCompile(`(?s)(?:^|\n)    ` + name + `:\n.*?required: \[([^\]]*)\]`).FindStringSubmatch(schemas)
 		if m == nil {

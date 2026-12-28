@@ -34,6 +34,7 @@ type Bot interface {
 	SetPaused(bool) error
 	Ticks(pair string) ([]engine.Tick, bool)
 	Events() []engine.Event
+	Trace(after int64) engine.Trace
 	Equity() []store.EquityPoint
 }
 
@@ -96,6 +97,20 @@ func Handler(bot Bot, token string, origins []string) http.Handler {
 		out := append([]engine.Event{}, bot.Events()...)
 		slices.Reverse(out)
 		reply(w, http.StatusOK, out)
+	})
+	private.HandleFunc("GET /api/v1/trace", func(w http.ResponseWriter, r *http.Request) {
+		after := int64(0)
+		if v := r.URL.Query().Get("after"); v != "" {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil || n < 0 {
+				fail(w, http.StatusBadRequest, "after harus bilangan bulat, minimal 0")
+				return
+			}
+			after = n
+		}
+		t := bot.Trace(after)
+		t.Steps = append([]engine.Step{}, t.Steps...)
+		reply(w, http.StatusOK, t)
 	})
 	private.HandleFunc("GET /api/v1/equity", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, http.StatusOK, thin(bot.Equity(), maxPoints))

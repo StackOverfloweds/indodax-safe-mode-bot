@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Indodax Safe Mode Bot API
-  version: 1.1.0
+  version: 1.2.0
   description: Dipakai dashboard. Semua waktu berformat RFC 3339 kecuali disebutkan lain; semua nilai uang dalam IDR.
 servers:
   - url: http://127.0.0.1:8080
@@ -87,6 +87,20 @@ paths:
                 type: array
                 items: { $ref: "#/components/schemas/Event" }
         "401": { $ref: "#/components/responses/Error" }
+  /api/v1/trace:
+    get:
+      operationId: getTrace
+      description: Langkah yang dikerjakan bot beberapa menit terakhir, terlama lebih dulu.
+      parameters:
+        - { name: after, in: query, description: Hanya langkah setelah nomor ini, schema: { type: integer, format: int64, minimum: 0, default: 0 } }
+      responses:
+        "200":
+          description: Langkah baru
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Trace" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
   /api/v1/equity:
     get:
       operationId: getEquity
@@ -137,7 +151,7 @@ components:
   schemas:
     Status:
       type: object
-      required: [mode, started_at, timeframe_minutes, paused, halted, idr_free, idr_held, equity, day, pairs]
+      required: [mode, started_at, timeframe_minutes, paused, halted, idr_free, idr_held, equity, wallet, slot, cycle, day, pairs]
       properties:
         mode: { type: string, enum: [paper, live] }
         started_at: { type: string, format: date-time }
@@ -147,10 +161,51 @@ components:
         idr_free: { type: number }
         idr_held: { type: number, description: Tertahan di order beli }
         equity: { type: number, description: IDR ditambah nilai posisi milik bot }
+        wallet:
+          type: array
+          description: Saldo setiap aset, IDR dulu; kosong sebelum saldo terbaca
+          items: { $ref: "#/components/schemas/Asset" }
+        slot: { type: number, description: Modal terbesar yang boleh masuk ke satu koin }
+        cycle: { $ref: "#/components/schemas/Cycle" }
         day: { $ref: "#/components/schemas/Day" }
         pairs:
           type: array
           items: { $ref: "#/components/schemas/PairStatus" }
+    Asset:
+      type: object
+      required: [asset, free, held, bot, price]
+      properties:
+        asset: { type: string, example: btc }
+        free: { type: number }
+        held: { type: number, description: Tertahan order terbuka }
+        bot: { type: number, description: Bagian yang dibeli bot; selebihnya tidak pernah disentuh bot }
+        price: { type: number, description: Harga dalam IDR; 0 bila bot tidak memantau koin ini }
+    Cycle:
+      type: object
+      description: Putaran pemeriksaan terakhir
+      required: [count, finished_at, duration_ms, interval_ms]
+      properties:
+        count: { type: integer, format: int64 }
+        finished_at: { type: string, format: date-time }
+        duration_ms: { type: integer, format: int64 }
+        interval_ms: { type: integer, format: int64, description: Jarak antar siklus }
+    Step:
+      type: object
+      required: [seq, time, pair, stage, message]
+      properties:
+        seq: { type: integer, format: int64 }
+        time: { type: string, format: date-time }
+        pair: { type: string, description: Kosong bila menyangkut seluruh bot }
+        stage: { type: string, enum: [price, candle, order, guard, model, decide, balance, cycle, error] }
+        message: { type: string }
+    Trace:
+      type: object
+      required: [last, steps]
+      properties:
+        last: { type: integer, format: int64, description: Nomor langkah terbaru }
+        steps:
+          type: array
+          items: { $ref: "#/components/schemas/Step" }
     Day:
       type: object
       description: Hasil terealisasi hari ini (WIB)

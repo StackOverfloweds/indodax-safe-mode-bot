@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"safe-mode/internal/account"
 	"safe-mode/internal/advisor"
 	"safe-mode/internal/api"
 	"safe-mode/internal/config"
@@ -47,13 +48,19 @@ func run() error {
 	gate := ratelimit.New(filepath.Join(cfg.DataDir, "ratelimit"))
 	tax := cfg.SellTaxPct / 100
 	var ex exchange.Exchange
+	acct := account.Fixed(account.Live)
 	if cfg.DryRun {
-		// API key tidak diteruskan, sehingga mode simulasi mustahil mengirim order.
+		// API key tidak diteruskan ke simulasi, sehingga mode simulasi mustahil mengirim order.
 		public := indodax.New(cfg.PublicURL, cfg.TapiURL, "", "")
 		public.SellTax, public.Gate = tax, gate
 		ex, err = paper.New(public, filepath.Join(cfg.DataDir, "paper.json"), cfg.PaperBalance)
 		if err != nil {
 			return err
+		}
+		acct = account.Fixed(account.Off)
+		if cfg.APIKey != "" && cfg.APISecret != "" && cfg.APIToken != "" {
+			// Hanya fungsi baca saldo yang keluar dari sini.
+			acct = account.New(indodax.New(cfg.PublicURL, cfg.TapiURL, cfg.APIKey, cfg.APISecret).Balances, public.Prices)
 		}
 	} else {
 		private := indodax.New(cfg.PublicURL, cfg.TapiURL, cfg.APIKey, cfg.APISecret)
@@ -92,13 +99,14 @@ func run() error {
 	if cfg.APIToken == "" {
 		log.Print("API dashboard nonaktif karena API_TOKEN kosong")
 	} else {
-		done, err := api.Serve(ctx, cfg.APIAddr, api.Handler(eng, cfg.APIToken, cfg.CORSOrigins))
+		done, err := api.Serve(ctx, cfg.APIAddr, api.Handler(eng, acct.Snapshot, cfg.APIToken, cfg.CORSOrigins))
 		if err != nil {
 			return err
 		}
 		defer func() { stop(); <-done }()
 		log.Printf("API dashboard di http://%s", cfg.APIAddr)
 	}
+	go acct.Run(ctx)
 	eng.Run(ctx)
 	log.Print("bot berhenti dengan rapi")
 	return nil

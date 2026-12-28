@@ -27,6 +27,10 @@ launch() { # nama, log, perintah...
 	echo $! >"$RUN/$name.pid"
 }
 
+# alive memeriksa proses yang baru saja diluncurkan. Tidak memakai pid karena sesaat setelah
+# launch, nama prosesnya masih milik skrip ini.
+alive() { kill -0 "$(cat "$RUN/$1.pid")" 2>/dev/null; }
+
 # rotate memindahkan log yang melebihi 10 MB; hanya satu salinan lama yang disimpan.
 rotate() {
 	mkdir -p data && touch "$1"
@@ -55,7 +59,7 @@ start_dl() {
 	rotate data/dl.log
 	DL_PORT=$DL_PORT launch dl data/dl.log "$ROOT/$DL_DIR/.venv/bin/python" "$dl_cmd"
 	for ((i = 0; i < 100; i++)); do
-		pid dl >/dev/null || break
+		alive dl || break
 		if curl -sf -m 2 "http://127.0.0.1:$DL_PORT/health" >/dev/null; then
 			echo "layanan prediksi berjalan (PID $(pid dl))"
 			return
@@ -80,7 +84,7 @@ start() {
 	launch bot data/bot.log "$bot_cmd"
 	for ((i = 0; i < 15; i++)); do
 		sleep 0.2
-		if ! pid bot >/dev/null; then
+		if ! alive bot; then
 			echo "bot gagal berjalan:" >&2
 			tail -n +"$from" data/bot.log >&2
 			rm -f "$RUN/bot.pid"

@@ -39,17 +39,14 @@ harus lolos di 2023 dan 2024, karena model arah sempat lolos padahal gagal di ta
 
 ## Menjalankan
 
-Butuh Python 3.10-3.13 dan candle di `../data/candles`.
+Dari folder utama repo (butuh Python 3.11-3.13 atau `uv`):
 
 ```bash
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-.venv/bin/python train.py       # beberapa menit, menyimpan ke model/
-.venv/bin/python app.py         # http://127.0.0.1:8000, ganti dengan DL_PORT
-.venv/bin/python -m unittest
+make setup-dl
+make data
+make train     # beberapa menit, menyimpan ke prediction_service/model
+make start     # menjalankan layanan ini bersama bot dan mengisi DL_URL
 ```
-
-Lalu isi `DL_URL=http://127.0.0.1:8000` di `.env` bot.
 
 `GET /health` menampilkan versi dan laporan model. `POST /v1/predict` menerima
 `{"candles": [[time, open, high, low, close, volume], ...]}` minimal 1260 candle tertutup.

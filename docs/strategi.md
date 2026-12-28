@@ -1,8 +1,8 @@
 # Strategi dan backtest
 
 ```bash
-go run ./cmd/backtest -days 365
-go run ./cmd/backtest -from 2025-01-01 -to 2026-01-01 -trades
+make backtest DAYS=365
+bin/backtest -from 2025-01-01 -to 2026-01-01 -trades
 ```
 
 Hanya memakai data publik dan tidak pernah memasang order, apa pun isi `.env`. Candle disimpan di

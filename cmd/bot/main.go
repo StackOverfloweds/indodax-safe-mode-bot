@@ -60,7 +60,7 @@ func run() error {
 		acct = account.Fixed(account.Off)
 		if cfg.APIKey != "" && cfg.APISecret != "" && cfg.APIToken != "" {
 			// Hanya fungsi baca saldo yang keluar dari sini.
-			acct = account.New(indodax.New(cfg.PublicURL, cfg.TapiURL, cfg.APIKey, cfg.APISecret).Balances, public.Prices)
+			acct = account.New(indodax.NewAccountV2(cfg.APIURL, cfg.APIKey, cfg.APISecret).Balances, public.Prices)
 		}
 	} else {
 		private := indodax.New(cfg.PublicURL, cfg.TapiURL, cfg.APIKey, cfg.APISecret)

@@ -31,7 +31,8 @@ type Config struct {
 	APIKey    string
 	APISecret string
 	PublicURL string
-	TapiURL   string
+	TapiURL   string // API lama, untuk order di mode live
+	APIURL    string // Trade API v2, untuk membaca saldo di mode simulasi
 	DataDir   string
 
 	Pairs        []string
@@ -113,6 +114,7 @@ func FromEnv(getenv func(string) string) (*Config, error) {
 		APISecret: r.str("API_SECRET", ""),
 		PublicURL: strings.TrimRight(r.str("INDODAX_PUBLIC_URL", "https://indodax.com"), "/"),
 		TapiURL:   r.str("INDODAX_TAPI_URL", "https://indodax.com/tapi"),
+		APIURL:    r.str("INDODAX_API_URL", "https://api.indodax.com"),
 		DataDir:   r.str("DATA_DIR", "data"),
 
 		Pairs:        r.list("TRADING_PAIRS", DefaultPairs),

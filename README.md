@@ -1,136 +1,96 @@
-# 🤖 Indodax Trading Bot (Go) - Safe Mode
+# Indodax Safe Mode Bot
 
-Aplikasi ini adalah bot trading otomatis yang ditulis dalam Go (Golang) yang dirancang untuk platform Indodax. Bot ini beroperasi menggunakan strategi *Safe Mode*, memprioritaskan manajemen risiko (Stop Loss) dan mengoptimalkan harga masuk (Split Order) berdasarkan analisis teknikal (EMA, MACD, RSI).
+Bot trading spot otomatis untuk Indodax, ditulis dalam Go. Mengutamakan pengamanan modal:
+posisi dan order selalu bisa dicocokkan ulang setelah gangguan, dan mode bawaannya simulasi.
 
-## ✨ Fitur Utama
+> **Strategi saat ini rugi di backtest** (lihat [docs/backtest.md](docs/backtest.md)).
+> Gunakan mode simulasi. Trading kripto berisiko; keputusan memakai uang sungguhan ada pada Anda.
 
-* **Arsitektur Modular:** Menggunakan Dependency Injection (DI) yang rapi untuk memisahkan service (Indodax Core, Market, Account, Order Manager, Monitor).
+## Menjalankan
 
-* **Strategi Kombinasi Indikator:** Menggunakan sinyal yang divalidasi dari **EMA (5/10), MACD (12/26/9), dan RSI (6)**.
+Butuh Go 1.23.7 ke atas.
 
-* **Split Order Limit:** Membagi modal masuk menjadi dua order limit (default **60%** agresif dan **40%** defensif) untuk mendapatkan harga rata-rata yang lebih baik (*cost averaging*).
-
-* **Manajemen Risiko Otomatis:** Otomatis memasang order Take Profit (TP) dan Stop Loss (SL) segera setelah posisi beli tereksekusi.
-
-* **Smart Exit (Cut Loss):** Mampu melakukan *Market Sell* segera (*Cut Loss*) jika sinyal berubah menjadi *Strong Sell* saat posisi sedang merugi.
-
-* **Recovery & Persistence:** Menyimpan dan memuat kembali status posisi terakhir dari file CSV lokal (`position_<pair>.csv`) untuk ketahanan saat *restart*.
-
-* **Dry Run Mode:** Mode simulasi yang aman untuk menguji logika tanpa mengeksekusi order sungguhan.
-
-* **Cooldown Cerdas:** Menerapkan *cooldown* waktu (2 menit default) setelah buy/sell untuk mencegah *overtrading* dan *whipsaw*.
-
-## ⚙️ Instalasi dan Penyiapan
-
-### 1. Prasyarat
-
-Pastikan Anda telah menginstal **Go (Golang)** versi 1.18 ke atas.
-
-### 2. Clone Repositori
-
-```
+```bash
 git clone https://github.com/StackOverfloweds/indodax-safe-mode-bot.git
-cd safe-mode
+cd indodax-safe-mode-bot
+cp .env.example .env
+go run ./cmd/bot
 ```
 
-### 3. Instal Dependencies
+Mode simulasi memakai harga pasar asli dengan saldo dan order virtual, tanpa API key.
 
-Bot ini menggunakan `godotenv` untuk konfigurasi.
+### Mode live
 
-```
-go mod tidy
-```
+Memasang order dengan uang sungguhan. Selain `DRY_RUN=false`, isi `API_KEY`, `API_SECRET`, dan
+`LIVE_CONFIRM=SAYA_PAHAM_RISIKONYA`. Tanpa konfirmasi itu bot menolak berjalan. Jangan aktifkan
+izin withdraw pada API key.
 
-### 4. Konfigurasi API (.env)
+Semua pengaturan dijelaskan di [.env.example](.env.example).
 
-Buat file bernama **`.env`** di root folder proyek Anda dan isi dengan kredensial Indodax API Anda.
+## Cara kerja
 
-```
-# KREDENSIAL INDODAX
-API_KEY="KEY_DARI_INDODAX"
-API_SECRET="SECRET_DARI_INDODAX"
+Setiap beberapa detik, untuk tiap pair:
 
-# MODE
-# DRY_RUN=true: Hanya simulasi/logging, tidak ada eksekusi order.
-# DRY_RUN=false: LIVE trading.
-DRY_RUN=true 
+1. Baca harga, cocokkan order yang sedang berjalan, baca saldo.
+2. **Punya posisi:** jual dengan market sell bila harga menyentuh TP, menyentuh SL, atau muncul
+   *strong sell* saat posisi rugi (*smart exit*).
+3. **Tidak punya posisi:** pasang dua limit buy (60% di 0,1% dan 40% di 0,3% di bawah bid) bila ada
+   sinyal beli. Order yang tidak terisi dibatalkan setelah 15 menit.
 
-# TELEGRAM (OPSIONAL - Hapus atau kosongkan jika tidak ingin notifikasi)
-# TELEGRAM_BOT_TOKEN="TOKEN_BOT_ANDA"
-# TELEGRAM_CHAT_ID="ID_CHAT_ANDA"
-```
+Sinyal dihitung dari candle yang sudah tutup:
 
-### 5. Konfigurasi Parameter Trading (`main.go`)
+| Sinyal | Syarat |
+|---|---|
+| Strong buy | EMA5 > EMA10, histogram MACD > 0, RSI6 < 70 |
+| Weak buy | EMA5 > EMA10, histogram MACD masih ≤ 0 tetapi naik, RSI6 < 70, harga di bawah titik tengah 24 jam |
+| Strong sell | EMA5 < EMA10, histogram MACD < 0, RSI6 > 30 |
 
-Semua strategi trading diatur dalam struct `monCfg` di file `main.go`. Anda **wajib** menyesuaikan nilai-nilai ini sesuai toleransi risiko Anda.
+### Pengaman
 
-```
-// main.go (dalam fungsi main)
-monCfg := &monitor.Config{
-    Pair:      "btc_idr",       // Pair: contoh "btc_idr"
-    TPPercent: 7.0,             // Take Profit (Target Untung)
-    SLPercent: 4.0,             // Stop Loss (Batas Kerugian)
-    PollDelay: 5 * time.Second, // Interval polling API
+- Kegagalan API tidak pernah mengubah catatan posisi.
+- Setiap order punya ID unik yang disimpan sebelum dikirim, sehingga tidak terkirim dua kali.
+- Bot hanya menjual koin yang dibelinya sendiri.
+- Pembelian baru berhenti bila rugi terealisasi hari itu (WIB) mencapai `MAX_DAILY_LOSS_PERCENT`.
+- Lonjakan harga di atas 10% harus terlihat dua kali sebelum dipercaya.
 
-    BuyCooldown:  2 * time.Minute, // Cooldown setelah beli
-    SellCooldown: 2 * time.Minute, // Cooldown setelah jual
+### Batasan
 
-    // === Split Order Config ===
-    UseSplitOrder: true,         // Aktifkan Split Order
-    SplitA:        60,           // Persentase Modal untuk Limit Order A (Agresif)
-    SplitB:        40,           // Persentase Modal untuk Limit Order B (Defensif)
+- **TP/SL dipantau bot, bukan dipasang di bursa. Saat bot mati, posisi tidak terlindungi.**
+- SL dieksekusi sebagai market sell, jadi harga jual bisa lebih buruk dari batasnya.
+- Simulasi selalu mengisi order secara penuh dan mengabaikan kedalaman pasar.
 
-    // ModalIDR: 0 = Gunakan saldo IDR real-time.
-    // ModalIDR: > 0 = Gunakan modal tetap (misal: 1000000.0)
-    ModalIDR: 0, 
-    
-    // Minimal modal per order (Indodax min. Rp 20.000)
-    MinModal: 20000.0, 
-}
+## API dashboard
+
+Aktif bila `API_TOKEN` diisi (`openssl rand -hex 32`). Kontraknya: [docs/openapi.yaml](docs/openapi.yaml).
+
+```bash
+curl -H "Authorization: Bearer $API_TOKEN" http://127.0.0.1:8080/api/v1/status
 ```
 
-## ▶️ Cara Menjalankan
+API hanya bisa membaca keadaan bot dan menjeda atau melanjutkan pembelian baru; tidak ada endpoint
+untuk memasang order. Alamat bawaannya hanya bisa diakses dari komputer yang sama. Bila ingin
+dibuka ke jaringan, pasang reverse proxy HTTPS.
 
-Jalankan bot dari root folder proyek:
+## Struktur
 
+| Folder | Isi |
+|---|---|
+| `cmd/bot` | Program utama |
+| `cmd/backtest` | Uji strategi pada data historis |
+| `internal/config` | Konfigurasi dan validasinya |
+| `internal/exchange` | Kontrak bursa, klien Indodax, bursa simulasi |
+| `internal/indicator`, `internal/strategy` | Indikator dan sinyal |
+| `internal/risk` | TP/SL, ukuran posisi, batas rugi |
+| `internal/engine` | Siklus trading |
+| `internal/store` | State dan riwayat trade di `data/` |
+| `internal/api` | REST API untuk dashboard |
+| `internal/notify` | Telegram |
+| `prediction_service` | Eksperimen deep learning, **belum terhubung ke bot** |
+
+## Pengembangan
+
+```bash
+go test -race ./...
 ```
-go run main.go
-```
 
-## 📊 Logika Pengambilan Keputusan
-
-Logika bot berputar di antara dua status utama, dimonitor oleh `monitor/trading.go`:
-
-### I. Status: NOT HOLDING (Mencari Entry/Beli)
-
-1. **Sinyal Beli:** Entry dilakukan jika sinyal memenuhi:
-
-   * **Strong Buy** (EMA/MACD/RSI selaras) **ATAU**
-
-   * **Weak Buy** **DIPERKUAT** oleh kondisi *Safe Entry* (harga saat ini di bawah rata-rata 24 jam).
-
-2. **Order Placement:** Menempatkan order **Limit Buy** menggunakan skema split order (misal 60% @ `HargaMarket * 0.999` dan 40% @ `HargaMarket * 0.997`).
-
-3. **Order Management:** Jika order Limit Buy aktif, bot akan membatalkannya dan kembali ke siklus berikutnya jika sinyal pasar tiba-tiba berubah menjadi **Strong Sell** atau **Weak Sell** untuk menghindari *whipsaw*.
-
-### II. Status: HOLDING (Mencari Exit/Jual)
-
-1. **Penempatan TP/SL:** Order **Limit Sell** untuk TP (misal, 7.0% di atas harga beli) dan SL (misal, 4.0% di bawah harga beli) dipasang secara otomatis segera setelah posisi tereksekusi.
-
-2. **Smart Exit (Cut Loss):** Ini adalah fitur kritis *Safe Mode*. Jika **sinyal Strong Sell** muncul **SAAT** posisi sedang **merugi (PnL < 0)**, bot akan **Market Sell** segera (Cut Loss) untuk membatasi kerugian, mengabaikan Limit SL yang sudah dipasang.
-
-3. **Manajemen Order Jual:** Bot akan terus memantau order TP/SL yang terpasang dan siap membatalkannya jika ada kondisi sinyal yang mengharuskan *re-entry* atau *hold* yang lebih agresif.
-
-## 🗂️ Struktur File Penting
-
-| File | Keterangan | 
- | ----- | ----- | 
-| `main.go` | **Entry Point.** Inisialisasi semua service dan menjalankan loop monitor. | 
-| `config/config.go` | Memuat kredensial API dan mode Dry Run dari `.env`. | 
-| `service/indodax/indodax.go` | Service inti, menangani HMAC signing dan koneksi API TAPI. | 
-| `service/market/market.go` | Mengambil data pasar publik (Ticker, Histori). | 
-| `service/account/account.go` | Mengambil info akun, saldo, dan order terbuka. | 
-| `ordermanager/manager.go` | Mengelola eksekusi order (Limit Buy/Sell, Market Sell, Cancel). | 
-| `monitor/trading.go` | **Logika Utama.** Berisi `handleNotHolding` dan `handleHolding`. | 
-| `monitor/indicator.go` | Kalkulasi teknikal (EMA, MACD, RSI) dan fungsi sinyal. | 
-| `helper/csv_helpers.go` | Fungsi untuk menyimpan dan memuat `Position` ke/dari CSV. |
+Alur branch dan issue: [docs/git-flow.md](docs/git-flow.md).

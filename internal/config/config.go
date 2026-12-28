@@ -1,0 +1,279 @@
+// Package config memuat dan memvalidasi konfigurasi bot dari environment.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/joho/godotenv"
+)
+
+// LiveConfirmation harus diisi pada LIVE_CONFIRM agar bot boleh memasang order sungguhan.
+const LiveConfirmation = "SAYA_PAHAM_RISIKONYA"
+
+const minTokenLength = 24
+
+var pairPattern = regexp.MustCompile(`^[a-z0-9]+_idr$`)
+
+// Config berisi seluruh pengaturan bot.
+type Config struct {
+	DryRun    bool
+	APIKey    string
+	APISecret string
+	PublicURL string
+	TapiURL   string
+	DataDir   string
+
+	Pairs        []string
+	Timeframe    int // menit per candle
+	PollInterval time.Duration
+
+	TakeProfitPct  float64
+	StopLossPct    float64
+	MaxDailyLoss   float64 // persen dari modal, 0 = nonaktif
+	Modal          float64 // IDR per entry, 0 = seluruh saldo IDR
+	MaxPositionPct float64 // persen modal yang boleh dipakai per entry
+	MinModal       float64
+	SplitA         float64
+	SplitB         float64
+	BuyCooldown    time.Duration
+	SellCooldown   time.Duration
+	EntryTTL       time.Duration
+	PaperBalance   float64
+
+	APIAddr     string
+	APIToken    string
+	CORSOrigins []string
+
+	TelegramToken  string
+	TelegramChatID string
+}
+
+// Load membaca .env (bila ada) lalu environment.
+func Load() (*Config, error) {
+	if err := loadDotenv(".env"); err != nil {
+		return nil, err
+	}
+	return FromEnv(os.Getenv)
+}
+
+// LoadPaper seperti Load tetapi selalu mode simulasi dan tanpa kredensial, apa pun
+// isi .env. Dipakai alat yang tidak boleh memasang order.
+func LoadPaper() (*Config, error) {
+	if err := loadDotenv(".env"); err != nil {
+		return nil, err
+	}
+	return FromEnv(paperEnv(os.Getenv))
+}
+
+func paperEnv(getenv func(string) string) func(string) string {
+	return func(k string) string {
+		switch k {
+		case "DRY_RUN":
+			return "true"
+		case "API_KEY", "API_SECRET":
+			return ""
+		}
+		return getenv(k)
+	}
+}
+
+// loadDotenv tidak meneruskan error parser karena pesannya memuat potongan isi file.
+func loadDotenv(path string) error {
+	err := godotenv.Load(path)
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return fmt.Errorf("membaca .env: %w", pathErr)
+	}
+	return errors.New("membaca .env: format tidak valid (isi tidak ditampilkan karena bisa memuat rahasia)")
+}
+
+// FromEnv membangun Config dari fungsi pembaca variabel, sehingga mudah diuji.
+func FromEnv(getenv func(string) string) (*Config, error) {
+	r := &reader{getenv: getenv}
+	cfg := &Config{
+		DryRun:    r.boolean("DRY_RUN", true),
+		APIKey:    r.str("API_KEY", ""),
+		APISecret: r.str("API_SECRET", ""),
+		PublicURL: strings.TrimRight(r.str("INDODAX_PUBLIC_URL", "https://indodax.com"), "/"),
+		TapiURL:   r.str("INDODAX_TAPI_URL", "https://indodax.com/tapi"),
+		DataDir:   r.str("DATA_DIR", "data"),
+
+		Pairs:        r.list("TRADING_PAIRS", "btc_idr"),
+		Timeframe:    r.integer("TIMEFRAME_MINUTES", 15),
+		PollInterval: r.seconds("POLL_DELAY_SECONDS", 5),
+
+		TakeProfitPct:  r.float("TAKE_PROFIT_PERCENT", 7),
+		StopLossPct:    r.float("STOP_LOSS_PERCENT", 4),
+		MaxDailyLoss:   r.float("MAX_DAILY_LOSS_PERCENT", 5),
+		Modal:          r.float("MODAL_IDR", 0),
+		MaxPositionPct: r.float("MAX_POSITION_PERCENT", 100),
+		MinModal:       r.float("MIN_MODAL", 20000),
+		SplitA:         r.float("SPLIT_A_PERCENT", 60),
+		SplitB:         r.float("SPLIT_B_PERCENT", 40),
+		BuyCooldown:    r.seconds("BUY_COOLDOWN_SECONDS", 120),
+		SellCooldown:   r.seconds("SELL_COOLDOWN_SECONDS", 120),
+		EntryTTL:       r.seconds("ENTRY_TTL_SECONDS", 900),
+		PaperBalance:   r.float("PAPER_BALANCE_IDR", 1000000),
+
+		APIAddr:     r.str("API_ADDR", "127.0.0.1:8080"),
+		APIToken:    r.str("API_TOKEN", ""),
+		CORSOrigins: r.list("CORS_ORIGINS", "http://localhost:5173"),
+
+		TelegramToken:  r.str("TELEGRAM_BOT_TOKEN", ""),
+		TelegramChatID: r.str("TELEGRAM_CHAT_ID", ""),
+	}
+	r.check(cfg)
+	if !cfg.DryRun {
+		if cfg.APIKey == "" || cfg.APISecret == "" {
+			r.fail("mode live membutuhkan API_KEY dan API_SECRET")
+		}
+		if getenv("LIVE_CONFIRM") != LiveConfirmation {
+			r.fail("DRY_RUN=false memasang order dengan uang sungguhan; isi LIVE_CONFIRM=%s bila memang itu maksudnya, atau pakai DRY_RUN=true", LiveConfirmation)
+		}
+	}
+	if len(r.errs) > 0 {
+		return nil, errors.Join(r.errs...)
+	}
+	return cfg, nil
+}
+
+// Mode mengembalikan "paper" atau "live".
+func (c *Config) Mode() string {
+	if c.DryRun {
+		return "paper"
+	}
+	return "live"
+}
+
+func (r *reader) check(c *Config) {
+	if len(c.Pairs) == 0 {
+		r.fail("TRADING_PAIRS kosong")
+	}
+	seen := map[string]bool{}
+	for _, p := range c.Pairs {
+		if !pairPattern.MatchString(p) {
+			r.fail("TRADING_PAIRS: %q bukan pair IDR yang valid (contoh: btc_idr)", p)
+		}
+		if seen[p] {
+			r.fail("TRADING_PAIRS: %q ditulis dua kali", p)
+		}
+		seen[p] = true
+	}
+	switch c.Timeframe {
+	case 1, 15, 30, 60, 240:
+	default:
+		r.fail("TIMEFRAME_MINUTES harus 1, 15, 30, 60, atau 240")
+	}
+	if c.PollInterval < time.Second {
+		r.fail("POLL_DELAY_SECONDS minimal 1")
+	}
+	if c.BuyCooldown < 0 || c.SellCooldown < 0 || c.EntryTTL <= 0 {
+		r.fail("cooldown tidak boleh negatif dan ENTRY_TTL_SECONDS harus lebih dari 0")
+	}
+	if c.TakeProfitPct <= 0 {
+		r.fail("TAKE_PROFIT_PERCENT harus lebih dari 0")
+	}
+	if c.StopLossPct <= 0 || c.StopLossPct >= 100 {
+		r.fail("STOP_LOSS_PERCENT harus di antara 0 dan 100")
+	}
+	if c.MaxDailyLoss < 0 || c.MaxDailyLoss > 100 {
+		r.fail("MAX_DAILY_LOSS_PERCENT harus 0 sampai 100")
+	}
+	if c.MaxPositionPct <= 0 || c.MaxPositionPct > 100 {
+		r.fail("MAX_POSITION_PERCENT harus di atas 0 dan maksimal 100")
+	}
+	if c.Modal < 0 || c.MinModal <= 0 || c.PaperBalance <= 0 {
+		r.fail("MODAL_IDR tidak boleh negatif; MIN_MODAL dan PAPER_BALANCE_IDR harus lebih dari 0")
+	}
+	if c.SplitA <= 0 || c.SplitB < 0 || math.Abs(c.SplitA+c.SplitB-100) > 1e-9 {
+		r.fail("SPLIT_A_PERCENT + SPLIT_B_PERCENT harus 100 dan SPLIT_A_PERCENT lebih dari 0")
+	}
+	if c.APIToken != "" && len(c.APIToken) < minTokenLength {
+		r.fail("API_TOKEN minimal %d karakter (contoh: openssl rand -hex 32)", minTokenLength)
+	}
+	for _, o := range c.CORSOrigins {
+		if o == "*" {
+			r.fail("CORS_ORIGINS tidak boleh *; tulis origin dashboard secara eksplisit")
+		}
+	}
+}
+
+// reader mengumpulkan semua kesalahan agar pengguna memperbaikinya sekaligus.
+type reader struct {
+	getenv func(string) string
+	errs   []error
+}
+
+func (r *reader) fail(format string, args ...any) {
+	r.errs = append(r.errs, fmt.Errorf(format, args...))
+}
+
+func (r *reader) str(key, def string) string {
+	if v := strings.TrimSpace(r.getenv(key)); v != "" {
+		return v
+	}
+	return def
+}
+
+func (r *reader) list(key, def string) []string {
+	var out []string
+	for _, v := range strings.Split(r.str(key, def), ",") {
+		if v = strings.ToLower(strings.TrimSpace(v)); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func (r *reader) boolean(key string, def bool) bool {
+	v := r.str(key, "")
+	if v == "" {
+		return def
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		r.fail("%s: %q bukan true/false", key, v)
+		return def
+	}
+	return b
+}
+
+func (r *reader) integer(key string, def int) int {
+	v := r.str(key, "")
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		r.fail("%s: %q bukan bilangan bulat", key, v)
+		return def
+	}
+	return n
+}
+
+func (r *reader) float(key string, def float64) float64 {
+	v := r.str(key, "")
+	if v == "" {
+		return def
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		r.fail("%s: %q bukan angka", key, v)
+		return def
+	}
+	return f
+}
+
+func (r *reader) seconds(key string, def int) time.Duration {
+	return time.Duration(r.integer(key, def)) * time.Second
+}

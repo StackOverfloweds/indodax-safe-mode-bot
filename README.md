@@ -92,7 +92,12 @@ make data      # candle sejak 2019
 make train     # melatih model; selanjutnya make start ikut menjalankan layanannya
 ```
 
-## API dashboard
+## Dashboard
+
+Tampilan webnya ada di repo [indodax-safe-mode-dashboard](https://github.com/StackOverfloweds/indodax-safe-mode-dashboard).
+`make token` menampilkan token yang dimasukkan di sana.
+
+### API
 
 Aktif bila `API_TOKEN` diisi (`openssl rand -hex 32`). Kontraknya: [docs/openapi.yaml](docs/openapi.yaml).
 

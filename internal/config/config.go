@@ -137,7 +137,7 @@ func FromEnv(getenv func(string) string) (*Config, error) {
 
 		APIAddr:     r.str("API_ADDR", "127.0.0.1:8080"),
 		APIToken:    r.str("API_TOKEN", ""),
-		CORSOrigins: r.list("CORS_ORIGINS", "http://localhost:5173"),
+		CORSOrigins: r.list("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"),
 
 		TelegramToken:  r.str("TELEGRAM_BOT_TOKEN", ""),
 		TelegramChatID: r.str("TELEGRAM_CHAT_ID", ""),

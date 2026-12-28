@@ -34,6 +34,37 @@ func (b *fakeBot) Candles(p string) ([]exchange.Candle, bool) {
 func (b *fakeBot) Trades() []store.Trade  { return b.trades }
 func (b *fakeBot) SetPaused(v bool) error { b.paused = v; return nil }
 
+func (b *fakeBot) Ticks(p string) ([]engine.Tick, bool) { return nil, p == "btc_idr" }
+func (b *fakeBot) Events() []engine.Event {
+	return []engine.Event{{Message: "lama"}, {Message: "baru"}}
+}
+func (b *fakeBot) Equity() []store.EquityPoint { return nil }
+
+func TestDashboardData(t *testing.T) {
+	h := Handler(&fakeBot{}, token, nil)
+	for path, want := range map[string]string{"/api/v1/ticks?pair=btc_idr": "[]", "/api/v1/equity": "[]"} {
+		if w := call(t, h, "GET", path, auth); w.Code != 200 || w.Body.String() != want {
+			t.Errorf("%s: %d %s", path, w.Code, w.Body)
+		}
+	}
+	if w := call(t, h, "GET", "/api/v1/ticks?pair=x", auth); w.Code != 404 {
+		t.Errorf("pair asing: %d", w.Code)
+	}
+	if b := call(t, h, "GET", "/api/v1/events", auth).Body.String(); strings.Index(b, "baru") > strings.Index(b, "lama") {
+		t.Errorf("kejadian terbaru harus di depan: %s", b)
+	}
+	for _, n := range []int{0, 1, 999, 1000, 1001, 25000} {
+		ps := make([]store.EquityPoint, n)
+		for i := range ps {
+			ps[i].Time = int64(i)
+		}
+		got := thin(ps, 1000)
+		if len(got) > 1000 || (n > 0 && got[len(got)-1].Time != int64(n-1)) {
+			t.Errorf("%d titik menjadi %d", n, len(got))
+		}
+	}
+}
+
 func call(t *testing.T, h http.Handler, method, path string, header map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	r := httptest.NewRequest(method, path, nil)
@@ -53,7 +84,7 @@ func TestAuth(t *testing.T) {
 	if w := call(t, h, "GET", "/api/v1/health", nil); w.Code != 200 {
 		t.Errorf("health: %d", w.Code)
 	}
-	for _, p := range []string{"GET /api/v1/status", "GET /api/v1/candles?pair=btc_idr", "GET /api/v1/trades", "POST /api/v1/entries/pause", "POST /api/v1/entries/resume"} {
+	for _, p := range []string{"GET /api/v1/status", "GET /api/v1/candles?pair=btc_idr", "GET /api/v1/trades", "GET /api/v1/ticks?pair=btc_idr", "GET /api/v1/events", "GET /api/v1/equity", "POST /api/v1/entries/pause", "POST /api/v1/entries/resume"} {
 		method, path, _ := strings.Cut(p, " ")
 		for _, a := range []string{"", token, "Bearer ", "Bearer salah", "Basic " + token} {
 			if w := call(t, h, method, path, map[string]string{"Authorization": a}); w.Code != 401 {
@@ -135,6 +166,7 @@ func TestOpenAPIMatchesTypes(t *testing.T) {
 		"Status": st, "Day": field(st, "Day"), "PairStatus": ps, "Signal": field(ps, "Signal"), "Advice": reflect.TypeOf(advisor.Advice{}),
 		"Position": reflect.TypeOf(engine.PositionStatus{}), "Entry": reflect.TypeOf(engine.EntryStatus{}),
 		"Candle": reflect.TypeOf(candle{}), "TradeList": reflect.TypeOf(tradeList{}), "Trade": reflect.TypeOf(store.Trade{}),
+		"Tick": reflect.TypeOf(engine.Tick{}), "Event": reflect.TypeOf(engine.Event{}), "EquityPoint": reflect.TypeOf(store.EquityPoint{}),
 	} {
 		m := regexp.MustCompile(`(?s)(?:^|\n)    ` + name + `:\n.*?required: \[([^\]]*)\]`).FindStringSubmatch(schemas)
 		if m == nil {

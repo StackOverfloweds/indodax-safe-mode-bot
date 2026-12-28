@@ -90,6 +90,8 @@ type control struct {
 
 // Store memisahkan file mode paper dan live agar tidak pernah tercampur.
 type Store struct {
+	equityPath                        string
+	equity                            []EquityPoint // dijaga mu
 	statePath, tradePath, controlPath string
 
 	mu     sync.Mutex
@@ -103,6 +105,7 @@ func Open(dir, mode string) (*Store, State, error) {
 		statePath:   filepath.Join(dir, "state-"+mode+".json"),
 		tradePath:   filepath.Join(dir, "trades-"+mode+".jsonl"),
 		controlPath: filepath.Join(dir, "control-"+mode+".json"),
+		equityPath:  filepath.Join(dir, "equity-"+mode+".jsonl"),
 		seen:        map[string]bool{},
 	}
 	st := State{}
@@ -120,6 +123,9 @@ func Open(dir, mode string) (*Store, State, error) {
 	}
 	if err := atomicfile.ReadJSON(s.controlPath, &s.ctl); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, st, fmt.Errorf("membaca %s: %w", s.controlPath, err)
+	}
+	if err := s.loadEquity(); err != nil {
+		return nil, st, err
 	}
 	return s, st, s.loadTrades()
 }

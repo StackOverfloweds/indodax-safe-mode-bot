@@ -61,6 +61,13 @@ pair itu; koin yang lebih bergejolak dibeli lebih sedikit. Sinyal jarang muncul:
 - Stop loss dieksekusi sebagai market sell, jadi harga jual bisa lebih buruk dari batasnya.
 - Simulasi selalu mengisi order secara penuh dan mengabaikan kedalaman pasar.
 
+## Deep learning (opsional)
+
+[prediction_service](prediction_service/README.md) memperkirakan gejolak harga 7 hari ke depan.
+Hasilnya ditampilkan di API dashboard. Dengan `DL_SIZING=true` prediksi juga boleh mengecilkan
+pembelian sampai separuhnya, tetapi di backtest ini tidak memperbaiki hasil, jadi bawaannya mati.
+Stop loss dan exit tidak pernah bergantung pada layanan ini.
+
 ## API dashboard
 
 Aktif bila `API_TOKEN` diisi (`openssl rand -hex 32`). Kontraknya: [docs/openapi.yaml](docs/openapi.yaml).
@@ -88,7 +95,8 @@ dibuka ke jaringan, pasang reverse proxy HTTPS.
 | `internal/store` | State dan riwayat trade di `data/` |
 | `internal/api` | REST API untuk dashboard |
 | `internal/notify` | Telegram |
-| `prediction_service` | Eksperimen deep learning, **belum terhubung ke bot** |
+| `internal/advisor` | Klien layanan prediksi |
+| `prediction_service` | Layanan prediksi deep learning (Python) |
 
 ## Pengembangan
 

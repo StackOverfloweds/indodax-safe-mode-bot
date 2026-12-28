@@ -8,8 +8,10 @@ import (
 	"log"
 	"time"
 
+	"safe-mode/internal/advisor"
 	"safe-mode/internal/backtest"
 	"safe-mode/internal/config"
+	"safe-mode/internal/exchange"
 	"safe-mode/internal/exchange/indodax"
 	"safe-mode/internal/history"
 	"safe-mode/internal/risk"
@@ -22,6 +24,7 @@ func main() {
 	from := flag.String("from", "", "tanggal mulai (YYYY-MM-DD), menggantikan -days")
 	to := flag.String("to", "", "tanggal akhir, tidak termasuk (YYYY-MM-DD)")
 	slip := flag.Float64("slippage", 0.1, "slippage beli dan jual dalam persen")
+	dl := flag.String("dl", "", "URL layanan prediksi; ukuran posisi mengikuti prediksinya")
 	list := flag.Bool("trades", false, "tampilkan setiap trade")
 	flag.Parse()
 	if *days < 1 || *slip < 0 || *slip >= 100 {
@@ -61,7 +64,7 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		warm := time.Duration(cfg.Timeframe*(strategy.Window+1)) * time.Minute
+		warm := time.Duration(cfg.Timeframe*(advisor.Candles+1)) * time.Minute
 		cs, err := history.Load(ctx, md, cfg.DataDir, pair, cfg.Timeframe, start.Add(-warm))
 		if err != nil {
 			log.Fatal(err)
@@ -73,7 +76,18 @@ func main() {
 			fmt.Printf("%-10s dilewati, candle tidak cukup (%d)\n", pair, len(cs))
 			continue
 		}
-		r := backtest.Run(cs, risk.FromConfig(cfg), rules, backtest.Options{Cash: cfg.PaperBalance, SlippagePct: *slip, From: start})
+		opts := backtest.Options{Cash: cfg.PaperBalance, SlippagePct: *slip, From: start}
+		if *dl != "" {
+			adv := advisor.New(*dl)
+			opts.Scale = func(past []exchange.Candle) float64 {
+				a, err := adv.Advise(ctx, past)
+				if err != nil {
+					log.Fatalf("%s: %v", pair, err)
+				}
+				return a.Scale
+			}
+		}
+		r := backtest.Run(cs, risk.FromConfig(cfg), rules, opts)
 		wins := 0
 		for _, t := range r.Trades {
 			if t.PnL > 0 {

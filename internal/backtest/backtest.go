@@ -18,7 +18,7 @@ type Options struct {
 	Cash        float64
 	SlippagePct float64 // untuk beli dan jual
 	From        time.Time
-	Scale       func(cs []exchange.Candle) float64 // nil = selalu 1
+	Scale       func(cs []exchange.Candle) float64 // nil = selalu 1; menerima semua candle sebelumnya
 }
 
 type Trade struct {
@@ -122,7 +122,7 @@ func Run(cs []exchange.Candle, p risk.Policy, r exchange.Rules, o Options) Resul
 		} else if sig.Action == strategy.Buy {
 			scale := 1.0
 			if o.Scale != nil {
-				scale = o.Scale(past)
+				scale = o.Scale(cs[:i])
 			}
 			tick := exchange.Ticker{Bid: c.Open, Ask: c.Open}
 			if plan, _ := p.Plan(cash, cash, tick, sig, scale, r); plan.Qty > 0 {

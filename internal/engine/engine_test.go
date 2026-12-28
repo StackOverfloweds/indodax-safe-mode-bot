@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"safe-mode/internal/advisor"
 	"safe-mode/internal/exchange"
 	"safe-mode/internal/exchange/paper"
 	"safe-mode/internal/risk"
@@ -346,6 +347,48 @@ func TestPartialFillThenExit(t *testing.T) {
 	if r.ex.halfID != "" {
 		t.Error("sisa order beli tidak dibatalkan")
 	}
+}
+
+type fakeAdvisor struct {
+	scale float64
+	err   error
+	calls int
+}
+
+func (f *fakeAdvisor) Advise(_ context.Context, cs []exchange.Candle) (advisor.Advice, error) {
+	f.calls++
+	return advisor.Advice{CandleTime: cs[len(cs)-1].Time, Scale: f.scale}, f.err
+}
+
+func TestAdviceScalesPosition(t *testing.T) {
+	qty := func(sizing bool, a *fakeAdvisor) float64 {
+		r := newRig(t)
+		r.e.cfg.Advisor, r.e.cfg.Sizing = a, sizing
+		r.buy()
+		for range 3 {
+			r.step(1_000_000)
+		}
+		if a.calls != 1 {
+			t.Errorf("prediksi diminta %d kali untuk satu candle", a.calls)
+		}
+		return r.status().Position.Qty
+	}
+	full := qty(false, &fakeAdvisor{scale: 0.5})
+	if half := qty(true, &fakeAdvisor{scale: 0.5}); math.Abs(half/full-0.5) > 0.01 {
+		t.Errorf("ukuran %.4f dari %.4f", half, full)
+	}
+	if down := qty(true, &fakeAdvisor{err: errors.New("mati")}); down != full {
+		t.Errorf("layanan mati mengubah ukuran: %.4f, mau %.4f", down, full)
+	}
+}
+
+func TestStopLossWorksWithoutAdvisor(t *testing.T) {
+	r := newRig(t)
+	r.e.cfg.Advisor, r.e.cfg.Sizing = &fakeAdvisor{err: errors.New("mati")}, true
+	r.buy()
+	r.step(940_000)
+	r.wantPosition(false)
+	r.wantTrade(risk.StopLoss)
 }
 
 func TestOneEntryPerSignal(t *testing.T) {

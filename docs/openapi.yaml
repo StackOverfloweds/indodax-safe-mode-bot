@@ -122,7 +122,7 @@ components:
         realized: { type: number }
     PairStatus:
       type: object
-      required: [pair, last, bid, ask, high_24h, low_24h, signal, position, entries, exiting, note, updated_at, error]
+      required: [pair, last, bid, ask, high_24h, low_24h, signal, advice, position, entries, exiting, note, updated_at, error]
       properties:
         pair: { type: string }
         last: { type: number, description: 0 sebelum harga pertama diterima }
@@ -131,6 +131,10 @@ components:
         high_24h: { type: number }
         low_24h: { type: number }
         signal: { $ref: "#/components/schemas/Signal" }
+        advice:
+          nullable: true
+          description: Prediksi deep learning untuk candle terakhir; null bila tidak tersedia
+          allOf: [{ $ref: "#/components/schemas/Advice" }]
         position:
           nullable: true
           allOf: [{ $ref: "#/components/schemas/Position" }]
@@ -153,6 +157,15 @@ components:
         exit_level: { type: number, description: Tutup di bawah harga ini berarti tren berakhir }
         trend: { type: number, description: Rata-rata 1200 candle }
         atr: { type: number, description: Rentang gerak rata-rata per candle }
+    Advice:
+      type: object
+      required: [candle_time, prob_up, vol_change, scale, version]
+      properties:
+        candle_time: { type: string, format: date-time }
+        prob_up: { type: number, description: "Peluang harga naik dalam 7 hari, 0 sampai 1. Belum terbukti akurat; hanya informasi" }
+        vol_change: { type: number, description: "Perkiraan volatilitas 7 hari ke depan dibanding sekarang; 1,2 berarti 20% lebih bergejolak" }
+        scale: { type: number, description: "Pengali ukuran posisi, 0,5 sampai 1. Hanya dipakai bila DL_SIZING=true" }
+        version: { type: string }
     Position:
       type: object
       required: [qty, entry, cost, take_profit, stop_loss, pnl, pnl_pct, opened_at]

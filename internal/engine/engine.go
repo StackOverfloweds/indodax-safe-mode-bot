@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"safe-mode/internal/advisor"
 	"safe-mode/internal/exchange"
 	"safe-mode/internal/risk"
 	"safe-mode/internal/store"
@@ -33,8 +34,11 @@ const (
 	// jumpPct: lonjakan harga di atas ini harus terlihat dua kali sebelum dipercaya.
 	jumpPct = 10.0
 	// alertAfter adalah jumlah siklus gagal berturut-turut sebelum pemberitahuan dikirim.
-	alertAfter  = 12
-	candleRetry = 30 * time.Second
+	alertAfter = 12
+	// Prediksi tidak boleh menahan pengawasan stop loss: tunggu sebentar, lalu lewati semenit.
+	adviseTimeout = 3 * time.Second
+	adviseRetry   = time.Minute
+	candleRetry   = 30 * time.Second
 	// catchUp adalah candle tambahan (10 hari pada 4 jam) untuk menilai ulang masa bot mati.
 	catchUp     = 60
 	stepTimeout = 45 * time.Second
@@ -42,12 +46,18 @@ const (
 
 type Notifier interface{ Notify(msg string) }
 
+type Advisor interface {
+	Advise(ctx context.Context, cs []exchange.Candle) (advisor.Advice, error)
+}
+
 type Config struct {
 	Mode      string
 	Pairs     []string
 	Timeframe int
 	Interval  time.Duration
 	Policy    risk.Policy
+	Advisor   Advisor // boleh nil
+	Sizing    bool    // saran Advisor boleh mengecilkan posisi
 }
 
 type Engine struct {
@@ -61,6 +71,9 @@ type Engine struct {
 	// st dan mem hanya disentuh goroutine yang menjalankan Step.
 	st  store.State
 	mem map[string]*memory
+	// Setelah layanan prediksi gagal, semua pair menunggu sampai adviseAt.
+	adviseAt   time.Time
+	adviseDown bool
 
 	snapMu sync.RWMutex
 	snap   Status
@@ -74,6 +87,7 @@ type memory struct {
 	ticker    exchange.Ticker
 	lastBid   float64
 	nextFetch time.Time
+	advice    *advisor.Advice
 	note      string // alasan sinyal beli tidak dijalankan
 	missing   int
 	failures  int
@@ -198,10 +212,42 @@ func (e *Engine) stepPair(ctx context.Context, pair string) error {
 		}
 	}
 	errs = append(errs, e.cancelStale(ctx, pair))
+	e.consult(ctx, pair)
 	if entriesErr == nil {
 		errs = append(errs, e.enter(ctx, pair, rules, bal["idr"]))
 	}
 	return errors.Join(errs...)
+}
+
+// consult meminta prediksi sekali per candle. Kegagalannya hanya dicatat di log.
+func (e *Engine) consult(ctx context.Context, pair string) {
+	m := e.mem[pair]
+	if e.cfg.Advisor == nil || len(m.candles) == 0 {
+		return
+	}
+	if m.advice != nil && m.advice.CandleTime.Equal(m.candles[len(m.candles)-1].Time) {
+		return
+	}
+	m.advice = nil
+	if e.now().Before(e.adviseAt) {
+		return
+	}
+	c, cancel := context.WithTimeout(ctx, adviseTimeout)
+	defer cancel()
+	a, err := e.cfg.Advisor.Advise(c, m.candles)
+	if err != nil {
+		e.adviseAt = e.now().Add(adviseRetry)
+		if !e.adviseDown {
+			log.Printf("[%s] prediksi tidak tersedia, bot berjalan tanpanya: %v", pair, err)
+		}
+		e.adviseDown = true
+		return
+	}
+	if e.adviseDown {
+		log.Print("prediksi kembali tersedia")
+	}
+	e.adviseDown = false
+	m.advice = &a
 }
 
 func (e *Engine) equity(idr float64) float64 {
@@ -303,7 +349,11 @@ func (e *Engine) enter(ctx context.Context, pair string, rules exchange.Rules, i
 		return skip("cooldown")
 	}
 	share := e.equity(idr.Total()) / float64(len(e.cfg.Pairs))
-	plan, why := e.cfg.Policy.Plan(share, idr.Free, m.ticker, m.signal, 1, rules)
+	scale := 1.0
+	if a := m.advice; e.cfg.Sizing && a != nil && a.CandleTime.Equal(m.signal.CandleTime) {
+		scale = a.Scale
+	}
+	plan, why := e.cfg.Policy.Plan(share, idr.Free, m.ticker, m.signal, scale, rules)
 	if why != "" {
 		return skip(why)
 	}

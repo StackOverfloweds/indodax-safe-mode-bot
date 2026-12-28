@@ -3,6 +3,7 @@ package engine
 import (
 	"time"
 
+	"safe-mode/internal/advisor"
 	"safe-mode/internal/exchange"
 	"safe-mode/internal/risk"
 	"safe-mode/internal/store"
@@ -31,6 +32,7 @@ type PairStatus struct {
 	High24h   float64         `json:"high_24h"`
 	Low24h    float64         `json:"low_24h"`
 	Signal    strategy.Signal `json:"signal"`
+	Advice    *advisor.Advice `json:"advice"` // null bila prediksi tidak tersedia
 	Position  *PositionStatus `json:"position"`
 	Entries   []EntryStatus   `json:"entries"`
 	Exiting   bool            `json:"exiting"`
@@ -69,7 +71,7 @@ func (e *Engine) refreshSnapshot() {
 	for _, name := range e.cfg.Pairs {
 		p, m := e.st.Pairs[name], e.mem[name]
 		s := PairStatus{Pair: name, Last: m.ticker.Last, Bid: m.ticker.Bid, Ask: m.ticker.Ask,
-			High24h: m.ticker.High, Low24h: m.ticker.Low, Signal: m.signal, Entries: []EntryStatus{},
+			High24h: m.ticker.High, Low24h: m.ticker.Low, Signal: m.signal, Advice: m.advice, Entries: []EntryStatus{},
 			Exiting: p.Exit != nil, Note: m.note, UpdatedAt: m.updated, Error: m.lastError}
 		for _, o := range p.Entries {
 			s.Entries = append(s.Entries, EntryStatus{o.Price, o.Qty, o.FilledQty, o.CreatedAt})

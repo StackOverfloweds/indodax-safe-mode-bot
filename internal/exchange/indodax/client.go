@@ -124,13 +124,53 @@ func (c *Client) Ticker(ctx context.Context, pair string) (exchange.Ticker, erro
 	return t, nil
 }
 
+// chunk adalah rentang aman per permintaan candle. Indodax memotong diam-diam ke
+// 9 hari terakhir (27 hari untuk timeframe 30 menit ke atas).
+func chunk(minutes int) time.Duration {
+	if minutes < 30 {
+		return 8 * 24 * time.Hour
+	}
+	return 25 * 24 * time.Hour
+}
+
+// Candles mengembalikan paling banyak limit candle terbaru, urut waktu, termasuk
+// candle yang masih berjalan. Hasil bisa kurang dari limit bila datanya tidak ada.
 func (c *Client) Candles(ctx context.Context, pair string, minutes, limit int) ([]exchange.Candle, error) {
+	if minutes < 1 || limit < 1 {
+		return nil, errors.New("minutes dan limit harus positif")
+	}
 	now := time.Now()
+	var out []exchange.Candle
+	from := now.Add(-time.Duration(minutes) * time.Minute * time.Duration(limit+1))
+	for !from.After(now) {
+		to := from.Add(chunk(minutes))
+		if to.After(now) {
+			to = now
+		}
+		cs, err := c.candleRange(ctx, pair, minutes, from, to)
+		if err != nil {
+			return nil, err
+		}
+		for _, k := range cs {
+			// Batas antar potongan bisa tumpang tindih satu candle.
+			if len(out) == 0 || k.Time.After(out[len(out)-1].Time) {
+				out = append(out, k)
+			}
+		}
+		from = to.Add(time.Second)
+	}
+	if len(out) > limit {
+		out = out[len(out)-limit:]
+	}
+	return out, nil
+}
+
+func (c *Client) candleRange(ctx context.Context, pair string, minutes int, from, to time.Time) ([]exchange.Candle, error) {
 	q := url.Values{
 		"symbol": {strings.ToUpper(strings.ReplaceAll(pair, "_", ""))},
 		"tf":     {strconv.Itoa(minutes)},
-		"from":   {strconv.FormatInt(now.Add(-time.Duration(minutes*(limit+1))*time.Minute).Unix(), 10)},
-		"to":     {strconv.FormatInt(now.Unix(), 10)},
+		"from":   {strconv.FormatInt(from.Unix(), 10)},
+		"to":     {strconv.FormatInt(to.Unix(), 10)},
 	}
 	var raw []struct {
 		Time                           int64
@@ -150,14 +190,6 @@ func (c *Client) Candles(ctx context.Context, pair string, minutes, limit int) (
 		out = append(out, k)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Time.Before(out[j].Time) })
-	for i := 1; i < len(out); i++ {
-		if out[i].Time.Equal(out[i-1].Time) {
-			return nil, fmt.Errorf("candle %s ganda pada %d", pair, out[i].Time.Unix())
-		}
-	}
-	if len(out) > limit {
-		out = out[len(out)-limit:]
-	}
 	return out, nil
 }
 

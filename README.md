@@ -9,14 +9,19 @@ posisi dan order selalu bisa dicocokkan ulang setelah gangguan, dan mode bawaann
 
 ## Menjalankan
 
-Butuh Go 1.23.7 ke atas.
+Butuh Go 1.23.7 ke atas dan `make` (Linux atau macOS).
 
 ```bash
 git clone https://github.com/StackOverfloweds/indodax-safe-mode-bot.git
 cd indodax-safe-mode-bot
-cp .env.example .env
-go run ./cmd/bot
+make setup     # membuat .env mode simulasi dan build
+make start     # berjalan di latar belakang
+make status
+make logs
+make stop      # membatalkan order beli yang belum terisi, lalu berhenti
 ```
+
+`make paper` memaksa mode simulasi apa pun isi `.env`. Daftar lengkap: `make`.
 
 Mode simulasi memakai harga pasar asli dengan saldo dan order virtual, tanpa API key.
 
@@ -68,6 +73,12 @@ Hasilnya ditampilkan di API dashboard. Dengan `DL_SIZING=true` prediksi juga bol
 pembelian sampai separuhnya, tetapi di backtest ini tidak memperbaiki hasil, jadi bawaannya mati.
 Stop loss dan exit tidak pernah bergantung pada layanan ini.
 
+```bash
+make setup-dl  # Python dan TensorFlow
+make data      # candle sejak 2019
+make train     # melatih model; selanjutnya make start ikut menjalankan layanannya
+```
+
 ## API dashboard
 
 Aktif bila `API_TOKEN` diisi (`openssl rand -hex 32`). Kontraknya: [docs/openapi.yaml](docs/openapi.yaml).
@@ -101,7 +112,8 @@ dibuka ke jaringan, pasang reverse proxy HTTPS.
 ## Pengembangan
 
 ```bash
-go test -race ./...
+make test
+make backtest DAYS=365
 ```
 
 Alur branch dan issue: [docs/git-flow.md](docs/git-flow.md).

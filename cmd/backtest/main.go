@@ -25,6 +25,7 @@ func main() {
 	to := flag.String("to", "", "tanggal akhir, tidak termasuk (YYYY-MM-DD)")
 	slip := flag.Float64("slippage", 0.1, "slippage beli dan jual dalam persen")
 	dl := flag.String("dl", "", "URL layanan prediksi; ukuran posisi mengikuti prediksinya")
+	download := flag.Bool("download", false, "hanya mengunduh candle")
 	list := flag.Bool("trades", false, "tampilkan setiap trade")
 	flag.Parse()
 	if *days < 1 || *slip < 0 || *slip >= 100 {
@@ -55,8 +56,10 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	fmt.Printf("%s s/d %s, candle %d menit, modal Rp%.0f per pair\n", start.Format(time.DateOnly), end.Format(time.DateOnly), cfg.Timeframe, cfg.PaperBalance)
-	fmt.Printf("%-10s %9s %12s %9s %7s %6s\n", "pair", "strategi", "beli-tahan", "drawdown", "trade", "untung")
+	if !*download {
+		fmt.Printf("%s s/d %s, candle %d menit, modal Rp%.0f per pair\n", start.Format(time.DateOnly), end.Format(time.DateOnly), cfg.Timeframe, cfg.PaperBalance)
+		fmt.Printf("%-10s %9s %12s %9s %7s %6s\n", "pair", "strategi", "beli-tahan", "drawdown", "trade", "untung")
+	}
 	var all []backtest.Result
 	var hold float64
 	for _, pair := range cfg.Pairs {
@@ -68,6 +71,10 @@ func main() {
 		cs, err := history.Load(ctx, md, cfg.DataDir, pair, cfg.Timeframe, start.Add(-warm))
 		if err != nil {
 			log.Fatal(err)
+		}
+		if *download {
+			fmt.Printf("%-10s %d candle\n", pair, len(cs))
+			continue
 		}
 		for len(cs) > 0 && !cs[len(cs)-1].Time.Before(end) {
 			cs = cs[:len(cs)-1]

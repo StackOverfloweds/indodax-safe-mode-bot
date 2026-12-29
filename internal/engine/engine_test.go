@@ -328,6 +328,7 @@ func TestBuyNeverArrivedIsDropped(t *testing.T) {
 	r.step(1_000_000)
 	r.ex.placeLost = false
 	r.action = strategy.Wait
+	r.now = r.now.Add(buyLostAfter)
 	for range maxMisses {
 		r.step(1_000_000)
 	}
@@ -690,6 +691,7 @@ func TestRejectedResendEventuallyRetries(t *testing.T) {
 	r.step(940_000)
 	r.ex.placeLost = false
 	r.ex.reject = &exchange.APIError{Message: "Insufficient balance."}
+	r.now = r.now.Add(sellLostAfter)
 	for range maxMisses {
 		r.step(940_000)
 	}
@@ -827,5 +829,38 @@ func TestWalletFollowsOrders(t *testing.T) {
 	s := r.e.Status()
 	if s.IDRFree < 900_000 || s.Slot <= 0 {
 		t.Errorf("setelah jual: %+v", s)
+	}
+}
+
+// Order yang jawabannya hilang dan lama belum terlihat tetap ditunggu, bukan dilupakan.
+func TestInvisibleOrdersAreAwaited(t *testing.T) {
+	r := newRig(t)
+	missing := &exchange.APIError{Code: "-2013", Message: "Order not found or not yet available."}
+	r.ex.replyLost, r.ex.lookup = true, missing
+	r.step(1_000_000)
+	r.ex.replyLost = false
+	for range 20 {
+		r.step(1_000_000)
+	}
+	if n := len(r.status().Entries); n != 1 {
+		t.Fatalf("%d order beli tercatat, mau 1", n)
+	}
+	r.ex.lookup = nil
+	r.step(1_000_000)
+	r.wantPosition(true)
+
+	r.ex.replyLost = true
+	r.step(940_000)
+	r.ex.replyLost, r.ex.lookup = false, missing
+	r.ex.reject = &exchange.APIError{Message: "Insufficient balance."}
+	for range 8 {
+		r.step(940_000)
+	}
+	r.ex.lookup, r.ex.reject = nil, nil
+	r.step(940_000)
+	r.wantPosition(false)
+	r.wantTrade(risk.StopLoss)
+	if r.ex.sells != 1 {
+		t.Errorf("terjual %d kali", r.ex.sells)
 	}
 }

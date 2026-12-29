@@ -29,6 +29,11 @@ const (
 	// maxMisses adalah jumlah jawaban "order tidak dikenal" sebelum order beli yang
 	// tidak pernah dikonfirmasi dianggap tidak sampai ke bursa.
 	maxMisses = 3
+	// Bursa bisa menjawab "tidak ditemukan" untuk order yang sudah masuk tetapi belum
+	// terlihat, jadi order juga harus cukup tua. Menunggu order beli tidak merugikan;
+	// order jual lebih singkat karena menunda percobaan stop loss berikutnya.
+	buyLostAfter  = 5 * time.Minute
+	sellLostAfter = time.Minute
 	// maxMissing adalah jumlah siklus koin harus tidak terlihat di wallet sebelum
 	// posisi dianggap sudah dijual atau ditarik manual.
 	maxMissing = 3
@@ -489,8 +494,8 @@ func (e *Engine) syncEntries(ctx context.Context, pair string, rules exchange.Ru
 			if !o.Accepted && exchange.NotFound(err) {
 				o.Misses++
 				changed = true
-				if o.Misses >= maxMisses && e.notOpen(ctx, pair, o.ClientID) {
-					log.Printf("[%s] order beli %s tidak pernah sampai ke bursa", pair, o.ClientID)
+				if o.Misses >= maxMisses && e.now().Sub(o.CreatedAt) >= buyLostAfter && e.notOpen(ctx, pair, o.ClientID) {
+					e.say("warn", pair, "%s: order beli %s tidak pernah sampai ke bursa", pair, o.ClientID)
 					continue
 				}
 			}
@@ -605,7 +610,7 @@ func (e *Engine) exit(ctx context.Context, pair string, rules exchange.Rules, bi
 		return errors.Join(append(errs, e.save())...)
 	}
 	e.mem[pair].missing = 0
-	p.Exit = &store.ExitOrder{ClientID: newID("s"), Qty: qty, RefPrice: bid, Reason: why}
+	p.Exit = &store.ExitOrder{ClientID: newID("s"), Qty: qty, RefPrice: bid, Reason: why, SentAt: e.now()}
 	if err := e.save(); err != nil {
 		p.Exit = nil
 		return errors.Join(append(errs, err)...)
@@ -656,7 +661,7 @@ func (e *Engine) resendExit(ctx context.Context, pair string, lookup error) erro
 		return err
 	}
 	p.Exit.Misses++
-	if p.Exit.Misses >= maxMisses && e.notOpen(ctx, pair, p.Exit.ClientID) {
+	if p.Exit.Misses >= maxMisses && e.now().Sub(p.Exit.SentAt) >= sellLostAfter && e.notOpen(ctx, pair, p.Exit.ClientID) {
 		p.Exit = nil
 	}
 	return errors.Join(err, e.save())

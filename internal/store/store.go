@@ -49,6 +49,7 @@ type ExitOrder struct {
 	Reason   risk.Reason `json:"reason"`
 	Accepted bool        `json:"accepted"`
 	Misses   int         `json:"misses"`
+	SentAt   time.Time   `json:"sent_at"`
 }
 
 type Pair struct {

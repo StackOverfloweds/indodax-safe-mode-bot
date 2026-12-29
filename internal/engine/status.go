@@ -73,6 +73,7 @@ func (e *Engine) publish(bal map[string]exchange.Balance) {
 
 func (e *Engine) refreshSnapshot() {
 	pairs := make([]PairStatus, 0, len(e.cfg.Pairs))
+	rules := map[string]exchange.Rules{}
 	for _, name := range e.cfg.Pairs {
 		p, m := e.st.Pairs[name], e.mem[name]
 		s := PairStatus{Pair: name, Last: m.ticker.Last, Bid: m.ticker.Bid, Ask: m.ticker.Ask,
@@ -89,10 +90,13 @@ func (e *Engine) refreshSnapshot() {
 			}
 		}
 		pairs = append(pairs, s)
+		if m.rules.Pair != "" {
+			rules[name] = m.rules
+		}
 	}
 	e.snapMu.Lock()
 	defer e.snapMu.Unlock()
-	e.snap.Pairs, e.snap.Day = pairs, e.st.Day
+	e.snap.Pairs, e.snap.Day, e.rules = pairs, e.st.Day, rules
 	e.snap.Halted = e.cfg.Policy.Halted(e.st.Day)
 	e.snap.Equity = e.equity(e.snap.IDRFree + e.snap.IDRHeld)
 	for name, m := range e.mem {

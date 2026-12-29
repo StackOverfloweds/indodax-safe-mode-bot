@@ -86,3 +86,22 @@ func TestDLSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveBlock(t *testing.T) {
+	m := map[string]string{}
+	for _, want := range []string{"API_KEY", "LIVE_CONFIRM", ""} {
+		c, err := FromEnv(env(m))
+		if err != nil || (want == "") != (c.LiveBlock() == "") || !strings.Contains(c.LiveBlock(), want) {
+			t.Errorf("mau %q: %v", want, err)
+		}
+		if want == "API_KEY" {
+			m["API_KEY"], m["API_SECRET"] = "k", "s"
+		} else {
+			m["LIVE_CONFIRM"] = LiveConfirmation
+		}
+	}
+	// make paper tetap berjalan walau .env meminta live tanpa izin lengkap.
+	if c, err := FromEnv(env(map[string]string{"DRY_RUN": "false", "PAPER_ONLY": "true"})); err != nil || !c.PaperOnly {
+		t.Errorf("%v", err)
+	}
+}

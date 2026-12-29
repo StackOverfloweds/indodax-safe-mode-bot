@@ -27,6 +27,9 @@ const minTokenLength = 24
 // Config berisi seluruh pengaturan bot.
 type Config struct {
 	DryRun    bool
+	PaperOnly bool // make paper: tidak bisa diganti ke uang sungguhan
+	Watch     bool // hanya memantau; diatur saat berjalan
+	LiveOK    bool // LIVE_CONFIRM diisi benar
 	APIKey    string
 	APISecret string
 	PublicURL string
@@ -112,6 +115,8 @@ func FromEnv(getenv func(string) string) (*Config, error) {
 	r := &reader{getenv: getenv}
 	cfg := &Config{
 		DryRun:    r.boolean("DRY_RUN", true),
+		PaperOnly: r.boolean("PAPER_ONLY", false),
+		LiveOK:    getenv("LIVE_CONFIRM") == LiveConfirmation,
 		APIKey:    r.str("API_KEY", ""),
 		APISecret: r.str("API_SECRET", ""),
 		PublicURL: strings.TrimRight(r.str("INDODAX_PUBLIC_URL", "https://indodax.com"), "/"),
@@ -150,11 +155,11 @@ func FromEnv(getenv func(string) string) (*Config, error) {
 		TelegramChatID: r.str("TELEGRAM_CHAT_ID", ""),
 	}
 	r.check(cfg)
-	if !cfg.DryRun {
+	if !cfg.DryRun && !cfg.PaperOnly {
 		if cfg.APIKey == "" || cfg.APISecret == "" {
 			r.fail("mode live membutuhkan API_KEY dan API_SECRET")
 		}
-		if getenv("LIVE_CONFIRM") != LiveConfirmation {
+		if !cfg.LiveOK {
 			r.fail("DRY_RUN=false memasang order dengan uang sungguhan; isi LIVE_CONFIRM=%s bila memang itu maksudnya, atau pakai DRY_RUN=true", LiveConfirmation)
 		}
 	}
@@ -170,6 +175,17 @@ func (c *Config) Mode() string {
 		return "paper"
 	}
 	return "live"
+}
+
+// LiveBlock menyebut syarat di .env yang belum dipenuhi untuk mode live; kosong bila lengkap.
+func (c *Config) LiveBlock() string {
+	switch {
+	case c.APIKey == "" || c.APISecret == "":
+		return "API_KEY dan API_SECRET belum diisi di .env"
+	case !c.LiveOK:
+		return "Belum diizinkan. Isi LIVE_CONFIRM=" + LiveConfirmation + " di .env, lalu jalankan make restart"
+	}
+	return ""
 }
 
 func (r *reader) check(c *Config) {

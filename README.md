@@ -31,10 +31,23 @@ membacanya tiap menit; selama simulasi tidak ada order yang dikirim. Pakai key
 
 ### Mode live
 
-Memasang order dengan uang sungguhan. Selain `DRY_RUN=false`, isi `API_KEY`, `API_SECRET`, dan
-`LIVE_CONFIRM=SAYA_PAHAM_RISIKONYA`. Tanpa konfirmasi itu bot menolak berjalan. Jangan aktifkan
+Memasang order dengan uang sungguhan. Isi `API_KEY`, `API_SECRET`, dan
+`LIVE_CONFIRM=SAYA_PAHAM_RISIKONYA`, lalu pilih mode ini dari dashboard. Tanpa konfirmasi itu mode ini terkunci. Jangan aktifkan
 izin withdraw pada API key. Key-nya dari
 [Trade API v2](https://indodax.com/trade_api) dengan izin Reading dan Spot Trading; key API lama tidak berlaku.
+
+### Ganti mode dari dashboard
+
+| Mode | Perilaku |
+|---|---|
+| Pantau | Menilai pasar tanpa membeli. Memakai catatan simulasi; posisi simulasi yang ada tetap dijaga |
+| Simulasi | Membeli dan menjual dengan saldo virtual |
+| Uang sungguhan | Memasang order asli di Indodax |
+
+- Mode uang sungguhan butuh `LIVE_CONFIRM` di `.env`, API key yang terbukti bisa trading, dan kalimat konfirmasi yang diketik.
+- Mode uang sungguhan tidak bisa ditinggalkan selama bot masih punya posisi atau order, karena stop loss dijaga bot.
+- **Pilihan bertahan setelah restart**, termasuk uang sungguhan. `DRY_RUN` hanya menentukan mode awal; mengubahnya
+  di `.env` membatalkan pilihan dari dashboard. `make paper` selalu simulasi.
 
 Semua pengaturan dijelaskan di [.env.example](.env.example).
 

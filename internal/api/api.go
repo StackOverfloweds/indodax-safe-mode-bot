@@ -19,6 +19,7 @@ import (
 	"safe-mode/internal/advisor"
 	"safe-mode/internal/engine"
 	"safe-mode/internal/exchange"
+	"safe-mode/internal/mode"
 	"safe-mode/internal/outlook"
 	"safe-mode/internal/scan"
 	"safe-mode/internal/store"
@@ -60,8 +61,14 @@ type tradeList struct {
 	Trades []store.Trade `json:"trades"` // terbaru lebih dulu
 }
 
+// Modes mengganti mode bot saat berjalan.
+type Modes interface {
+	Info() mode.Info
+	Change(ctx context.Context, to, confirm string) error
+}
+
 // Handler membangun seluruh rute. Semua kecuali /health membutuhkan bearer token.
-func Handler(bot Bot, acct func() account.Snapshot, coins func() scan.Result, agent func() advisor.AgentStatus, chances func() outlook.Board, token string, origins []string) http.Handler {
+func Handler(bot Bot, acct func() account.Snapshot, coins func() scan.Result, agent func() advisor.AgentStatus, chances func() outlook.Board, modes Modes, token string, origins []string) http.Handler {
 	private := http.NewServeMux()
 	private.HandleFunc("GET /api/v1/status", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, http.StatusOK, bot.Status())
@@ -135,6 +142,27 @@ func Handler(bot Bot, acct func() account.Snapshot, coins func() scan.Result, ag
 	private.HandleFunc("GET /api/v1/recommendation", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, http.StatusOK, bot.Recommend(acct()))
 	})
+	private.HandleFunc("GET /api/v1/mode", func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, http.StatusOK, modes.Info())
+	})
+	private.HandleFunc("POST /api/v1/mode", func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			Mode    string `json:"mode"`
+			Confirm string `json:"confirm"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&q); err != nil {
+			fail(w, http.StatusBadRequest, "permintaan tidak dikenali")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 7*time.Second)
+		defer cancel()
+		if err := modes.Change(ctx, q.Mode, q.Confirm); err != nil {
+			log.Printf("api: pergantian ke mode %q ditolak: %v", q.Mode, err)
+			fail(w, http.StatusConflict, err.Error())
+			return
+		}
+		reply(w, http.StatusOK, modes.Info())
+	})
 	for path, paused := range map[string]bool{"pause": true, "resume": false} {
 		private.HandleFunc("POST /api/v1/entries/"+path, func(w http.ResponseWriter, _ *http.Request) {
 			if err := bot.SetPaused(paused); err != nil {
@@ -207,7 +235,7 @@ func cors(origins []string, next http.Handler) http.Handler {
 		if r.Method == http.MethodOptions {
 			if allowed {
 				h.Set("Access-Control-Allow-Methods", "GET, POST")
-				h.Set("Access-Control-Allow-Headers", "Authorization")
+				h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 				h.Set("Access-Control-Max-Age", "600")
 			}
 			w.WriteHeader(http.StatusNoContent)

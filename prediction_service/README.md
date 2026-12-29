@@ -86,6 +86,8 @@ Dampaknya bila dipakai pada 10 koin utama dengan keputusan beli dan jual dari ag
   tetapi selisihnya masih dalam rentang urutan acak. Hanya berpengaruh bila jatah koin sedikit.
 - **Hanya membeli bila peluang untung lebih besar dari rugi** (tidak dipakai): tidak konsisten.
   Pada 2023-2024 hasilnya turun atau sama, pada 2025-2026 kadang lebih baik.
+- **Nilai beli mengikuti peluang** (tidak dipakai): dari 36 percobaan, 30 menghasilkan Sharpe lebih rendah daripada
+  jatah tetap, dan umumnya kalah dari pengali yang diacak.
 - **Agen memilih dari semua koin yang lolos saringan** (tidak dipakai): lebih buruk dari 10 koin utama di
   10 dari 12 perbandingan pada 2025-2026.
 

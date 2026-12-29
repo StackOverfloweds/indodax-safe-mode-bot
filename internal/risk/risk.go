@@ -135,3 +135,18 @@ func (p Policy) Halted(d Day) bool {
 	return p.MaxDailyLossPct > 0 && d.StartEquity > 0 &&
 		-d.Realized >= d.StartEquity*p.MaxDailyLossPct/100
 }
+
+// MinShare adalah jatah terkecil yang masih menghasilkan order untuk koin ini, atau 0 bila
+// koin sedang tidak bisa dibeli berapa pun jatahnya.
+func (p Policy) MinShare(t exchange.Ticker, s strategy.Signal, r exchange.Rules) float64 {
+	if !exchange.Positive(t.Ask) || !exchange.Positive(s.ATR) {
+		return 0
+	}
+	dist := p.StopATR * s.ATR / t.Ask
+	if dist >= maxStop {
+		return 0
+	}
+	// Sedikit kelebihan menutup batas harga dan pembulatan jumlah koin.
+	need := max(p.MinModal, r.MinNotional*1.01, r.MinQty*t.Ask*(1+2*entryCap))
+	return need / (p.MaxPositionPct / 100 * min(1, p.RiskPct/100/dist))
+}

@@ -113,3 +113,21 @@ func TestDailyLoss(t *testing.T) {
 		t.Errorf("tengah malam WIB harus memulai hari baru: %+v", next)
 	}
 }
+
+// Jatah minimum harus tepat di batas: sedikit di bawahnya Plan menolak.
+func TestMinShare(t *testing.T) {
+	tick := exchange.Ticker{Bid: 894_999_000, Ask: 895_000_000}
+	for _, atr := range []float64{895_000, 17_900_000, 60_000_000} {
+		sig := strategy.Signal{Ready: true, Close: tick.Ask, ATR: atr}
+		need := policy.MinShare(tick, sig, btc)
+		if _, why := policy.Plan(need*1.001, 1e12, tick, sig, 1, btc); why != "" {
+			t.Errorf("ATR %.0f: jatah %.0f ditolak: %s", atr, need, why)
+		}
+		if _, why := policy.Plan(need*0.95, 1e12, tick, sig, 1, btc); why == "" {
+			t.Errorf("ATR %.0f: jatah di bawah %.0f diterima", atr, need)
+		}
+	}
+	if n := policy.MinShare(tick, strategy.Signal{ATR: 90_000_000}, btc); n != 0 {
+		t.Error(n)
+	}
+}

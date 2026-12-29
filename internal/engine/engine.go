@@ -88,6 +88,7 @@ type Engine struct {
 	snapMu sync.RWMutex
 	snap   Status
 	chart  map[string][]exchange.Candle
+	rules  map[string]exchange.Rules // diganti utuh, tidak pernah diubah isinya
 	ticks  map[string][]Tick
 	events []Event
 	steps  []Step
@@ -99,6 +100,7 @@ type memory struct {
 	candles   []exchange.Candle
 	signal    strategy.Signal
 	ticker    exchange.Ticker
+	rules     exchange.Rules
 	lastBid   float64
 	jumpAt    time.Time // waktu harga bursa saat lonjakan terlihat
 	nextFetch time.Time
@@ -249,6 +251,7 @@ func (e *Engine) stepPair(ctx context.Context, pair string) error {
 	if err != nil {
 		return fmt.Errorf("aturan pair: %w", err)
 	}
+	m.rules = rules
 
 	// Kegagalan candle dilaporkan tetapi tidak menghentikan pengawasan TP/SL.
 	errs := []error{e.refreshSignal(ctx, pair)}

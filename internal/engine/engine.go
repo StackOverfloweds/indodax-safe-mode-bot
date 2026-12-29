@@ -57,7 +57,8 @@ type Advisor interface {
 }
 
 type Config struct {
-	Mode      string
+	Mode      string // paper atau live
+	Watch     bool   // tidak pernah membeli; posisi yang ada tetap dijaga
 	Pairs     []string
 	Timeframe int
 	Interval  time.Duration
@@ -132,7 +133,7 @@ func New(cfg Config, ex exchange.Exchange, db *store.Store, st store.State, n No
 	e := &Engine{cfg: cfg, ex: ex, db: db, notifier: n, now: time.Now, evaluate: strategy.Evaluate,
 		st: st, mem: map[string]*memory{}, chart: map[string][]exchange.Candle{}, ticks: map[string][]Tick{}}
 	e.selectPairs()
-	e.snap = Status{Mode: cfg.Mode, Timeframe: cfg.Timeframe, StartedAt: e.now(), Wallet: []Asset{},
+	e.snap = Status{Mode: name(cfg), Timeframe: cfg.Timeframe, StartedAt: e.now(), Wallet: []Asset{},
 		Cycle: Cycle{IntervalMS: cfg.Interval.Milliseconds()}}
 	e.refreshSnapshot()
 	return e, nil
@@ -221,6 +222,23 @@ func (e *Engine) selectPairs() {
 		}
 	}
 	e.pairs = want
+}
+
+func name(c Config) string {
+	if c.Watch {
+		return "watch"
+	}
+	return c.Mode
+}
+
+// Open menghitung koin yang masih punya posisi atau order. Aman dari goroutine lain.
+func (e *Engine) Open() (n int) {
+	for _, p := range e.Status().Pairs {
+		if p.Position != nil || p.Exiting || len(p.Entries) > 0 {
+			n++
+		}
+	}
+	return n
 }
 
 // openPositions menghitung koin yang sedang dipegang atau dibeli bot.
@@ -516,6 +534,8 @@ func (e *Engine) enter(ctx context.Context, pair string, rules exchange.Rules, i
 		return nil
 	}
 	switch {
+	case e.cfg.Watch:
+		return skip("mode pantau")
 	case e.db.Paused():
 		return skip("pembelian dijeda")
 	case e.cfg.Policy.Halted(e.st.Day):
@@ -639,7 +659,7 @@ func (e *Engine) addFill(pair string, o store.EntryOrder, qty, paid, fee float64
 // Order baru dihapus dari state setelah bursa memastikan statusnya.
 func (e *Engine) cancelStale(ctx context.Context, pair string) error {
 	p := e.st.Pairs[pair]
-	all := e.mem[pair].signal.Action == strategy.Sell || e.db.Paused() || e.cfg.Policy.Halted(e.st.Day)
+	all := e.mem[pair].signal.Action == strategy.Sell || e.cfg.Watch || e.db.Paused() || e.cfg.Policy.Halted(e.st.Day)
 	return e.cancelEntries(ctx, pair, func(o store.EntryOrder) bool {
 		return all || e.now().Sub(o.CreatedAt) >= e.cfg.Policy.EntryTTL
 	}, p.Entries)

@@ -13,7 +13,7 @@ import (
 
 // Status adalah salinan keadaan bot untuk dibaca dari goroutine lain.
 type Status struct {
-	Mode      string       `json:"mode"`
+	Mode      string       `json:"mode"` // watch, paper, live
 	StartedAt time.Time    `json:"started_at"`
 	Timeframe int          `json:"timeframe_minutes"`
 	Paused    bool         `json:"paused"`

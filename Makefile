@@ -27,7 +27,7 @@ start: build ## Jalankan bot di latar belakang sesuai .env
 	@scripts/service.sh start
 
 paper: build ## Seperti start, tetapi selalu simulasi apa pun isi .env
-	@DRY_RUN=true scripts/service.sh start
+	@PAPER_ONLY=true scripts/service.sh start
 
 stop: ## Hentikan bot dengan rapi
 	@scripts/service.sh stop

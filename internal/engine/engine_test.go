@@ -619,6 +619,25 @@ func TestCandidateIsBoughtAndSlotsLimited(t *testing.T) {
 	}
 }
 
+func TestWatchNeverBuysButKeepsStopLoss(t *testing.T) {
+	r := newRig(t)
+	r.e.cfg.Watch = true
+	r.step(1_000_000)
+	if s := r.status(); s.Position != nil || s.Note != "mode pantau" || r.e.Open() != 0 {
+		t.Errorf("%+v", s)
+	}
+	r.e.cfg.Watch = false
+	r.step(1_000_000)
+	r.wantPosition(true)
+	if r.e.Open() != 1 {
+		t.Error("posisi tidak terhitung")
+	}
+	r.e.cfg.Watch = true
+	r.step(940_000)
+	r.wantPosition(false)
+	r.wantTrade(risk.StopLoss)
+}
+
 // Jatah yang terbatas dipakai koin dengan peluang tertinggi, dan saran untuk akun sama.
 func TestOrderDecidesWhoGetsTheSlot(t *testing.T) {
 	r := newRig(t)

@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Indodax Safe Mode Bot API
-  version: 1.7.0
+  version: 1.8.0
   description: Dipakai dashboard. Semua waktu berformat RFC 3339 kecuali disebutkan lain; semua nilai uang dalam IDR.
 servers:
   - url: http://127.0.0.1:8080
@@ -168,6 +168,31 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Recommendation" }
         "401": { $ref: "#/components/responses/Error" }
+  /api/v1/mode:
+    get:
+      operationId: getMode
+      responses:
+        "200": { $ref: "#/components/responses/Mode" }
+        "401": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: changeMode
+      description: >-
+        Mengganti mode. Setelah diterima, API berhenti sebentar sampai siklus berjalan selesai dan mode baru mulai.
+        Mode live butuh izin di .env, API key yang bisa trading, dan kalimat konfirmasi.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              properties:
+                mode: { type: string, enum: [watch, paper, live] }
+                confirm: { type: string, description: Isi field phrase; hanya untuk mode live }
+      responses:
+        "200": { $ref: "#/components/responses/Mode" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /api/v1/entries/pause:
     post:
       operationId: pauseEntries
@@ -194,6 +219,11 @@ components:
             required: [error]
             properties:
               error: { type: string }
+    Mode:
+      description: Keadaan mode
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ModeInfo" }
     Paused:
       description: Keadaan jeda terbaru
       content:
@@ -208,7 +238,7 @@ components:
       type: object
       required: [mode, started_at, timeframe_minutes, paused, halted, idr_free, idr_held, equity, wallet, slot, cycle, day, pairs]
       properties:
-        mode: { type: string, enum: [paper, live] }
+        mode: { type: string, enum: [watch, paper, live], description: "watch: menilai tanpa membeli, memakai catatan simulasi" }
         started_at: { type: string, format: date-time }
         timeframe_minutes: { type: integer }
         paused: { type: boolean }
@@ -240,6 +270,15 @@ components:
           type: array
           description: IDR dulu, lalu menurut nilai
           items: { $ref: "#/components/schemas/AccountAsset" }
+    ModeInfo:
+      type: object
+      required: [mode, next, live_block, phrase, error]
+      properties:
+        mode: { type: string, enum: [watch, paper, live] }
+        next: { type: string, description: Mode tujuan selama pergantian; kosong bila tidak sedang berganti }
+        live_block: { type: string, description: Alasan mode live belum bisa dipilih; kosong bila bisa }
+        phrase: { type: string, description: Kalimat yang harus diketik untuk mode live }
+        error: { type: string, description: Kegagalan pergantian terakhir }
     OutlookBoard:
       type: object
       required: [enabled, updated_at, error, cost, lessons, horizons, coins]

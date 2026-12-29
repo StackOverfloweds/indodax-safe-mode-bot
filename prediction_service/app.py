@@ -2,6 +2,7 @@
 
 import logging
 import os
+import re
 import threading
 
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
@@ -11,7 +12,9 @@ from flask import Flask, jsonify, request
 
 import features as F
 from learner import Learner
+from oracle import Oracle
 
+PAIR = re.compile(r"[a-z0-9]+_idr")  # dipakai sebagai nama file
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -31,14 +34,14 @@ def parse(body):
     return c
 
 
-def create_app(folder=os.path.join(HERE, "model"), learner=None):
+def create_app(folder=os.path.join(HERE, "model"), learner=None, oracle=None):
     """Agen dan model prediksi berdiri sendiri; layanan berjalan bila salah satunya ada."""
     meta, models = {}, []
     if os.path.exists(os.path.join(folder, "meta.json")):
         import train  # TensorFlow hanya dimuat bila modelnya ada
 
         meta, models = train.load(folder)
-    if not models and learner is None:
+    if not models and learner is None and oracle is None:
         raise SystemExit("belum ada model; jalankan: make train-rl")
     lock = threading.Lock()  # satu prediksi pada satu waktu
     app = Flask(__name__)
@@ -55,13 +58,22 @@ def create_app(folder=os.path.join(HERE, "model"), learner=None):
 
     @app.get("/health")
     def health():
-        return jsonify(status="ok", agent=learner is not None, **meta)
+        return jsonify(status="ok", agent=learner is not None, forecast=oracle is not None, **meta)
 
     @app.get("/v1/agent")
     def status():
         if learner is None:
             return jsonify(error="agen belum dilatih; jalankan: make train-rl"), 404
         return jsonify(learner.status())
+
+    @app.get("/v1/forecast")
+    def forecast():
+        if oracle is None:
+            return jsonify(error="model peluang belum dilatih; jalankan: make train-forecast"), 404
+        pairs = [p for p in request.args.get("pairs", "").split(",") if p]
+        if len(pairs) > 100 or not all(PAIR.fullmatch(p) for p in pairs):
+            return jsonify(error="daftar koin tidak valid"), 400
+        return jsonify(oracle.board(pairs))
 
     @app.post("/v1/decide")
     def decide():
@@ -93,10 +105,14 @@ if __name__ == "__main__":
     port = int(os.environ.get("DL_PORT", "8000"))
     folder = os.environ.get("MODEL_DIR") or os.path.join(HERE, "model")
     brain = os.path.join(folder, "agent.npz")
+    data = os.environ.get("DATA_DIR") or os.path.join(HERE, "..", "data")
     agent = None
     if os.path.exists(brain):
-        agent = Learner(brain, os.environ.get("DATA_DIR") or os.path.join(HERE, "..", "data"))
+        agent = Learner(brain, data)
         agent.start()
-    application = create_app(folder, agent)
+    oracle = Oracle.find(folder, data)
+    if oracle:
+        oracle.start()
+    application = create_app(folder, agent, oracle)
     logging.info("layanan prediksi di http://127.0.0.1:%d", port)
     serve(application, host="127.0.0.1", port=port, threads=4)

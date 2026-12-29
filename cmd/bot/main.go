@@ -20,6 +20,7 @@ import (
 	"safe-mode/internal/exchange/indodax"
 	"safe-mode/internal/exchange/paper"
 	"safe-mode/internal/notify"
+	"safe-mode/internal/outlook"
 	"safe-mode/internal/ratelimit"
 	"safe-mode/internal/risk"
 	"safe-mode/internal/scan"
@@ -103,6 +104,12 @@ func run() error {
 	scanner := scan.New(scan.Config{Mode: cfg.ScanMode, Dir: cfg.DataDir, Timeframe: cfg.Timeframe, StopATR: cfg.StopATR,
 		MinVolume: cfg.ScanVolume, Core: cfg.Pairs}, market)
 	ecfg.Candidates = scanner.Candidates
+	var model outlook.Forecaster
+	if cfg.DLURL != "" && cfg.Timeframe == 240 && cfg.ScanMode != "off" {
+		model = agent
+	}
+	ranker := outlook.New(model, market, cfg.DataDir, cfg.Pairs, scanner.Result)
+	ecfg.Order = ranker.Order
 	eng, err := engine.New(ecfg, ex, db, state, tg)
 	if err != nil {
 		return err
@@ -121,7 +128,7 @@ func run() error {
 	if cfg.APIToken == "" {
 		log.Print("API dashboard nonaktif karena API_TOKEN kosong")
 	} else {
-		done, err := api.Serve(ctx, cfg.APIAddr, api.Handler(eng, acct.Snapshot, scanner.Result, report.Status, cfg.APIToken, cfg.CORSOrigins))
+		done, err := api.Serve(ctx, cfg.APIAddr, api.Handler(eng, acct.Snapshot, scanner.Result, report.Status, ranker.Board, cfg.APIToken, cfg.CORSOrigins))
 		if err != nil {
 			return err
 		}
@@ -131,6 +138,7 @@ func run() error {
 	go acct.Run(ctx)
 	go scanner.Run(ctx)
 	go report.Run(ctx)
+	go ranker.Run(ctx)
 	eng.Run(ctx)
 	log.Print("bot berhenti dengan rapi")
 	return nil

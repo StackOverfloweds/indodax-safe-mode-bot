@@ -61,11 +61,18 @@ func (e *Engine) Recommend(a account.Snapshot) Recommendation {
 		r.Slot = p.Modal * p.MaxPositionPct / 100
 	}
 	free, buys := r.Free, 0
-	for _, s := range pairs {
+	// Dihitung menurut urutan pembelian bot, ditampilkan menurut urutan semula.
+	names, at := make([]string, len(pairs)), make(map[string]int, len(pairs))
+	for i, s := range pairs {
+		names[i], at[s.Pair] = s.Pair, i
+	}
+	items := make([]Suggestion, len(pairs))
+	for _, name := range e.order(names) {
+		s := pairs[at[name]]
 		rule, ok := rules[s.Pair]
 		out := Suggestion{Pair: s.Pair, Action: "wait", Reason: "Data harga belum lengkap", Owned: owned[exchange.Coin(s.Pair)] * s.Bid}
 		if !ok || !s.Signal.Ready || s.Ask <= 0 || s.Bid <= 0 || s.Error != "" {
-			r.Items = append(r.Items, out)
+			items[at[name]] = out
 			continue
 		}
 		tick := exchange.Ticker{Last: s.Last, Bid: s.Bid, Ask: s.Ask}
@@ -125,7 +132,8 @@ func (e *Engine) Recommend(a account.Snapshot) Recommendation {
 			now.Close = s.Ask // perkiraan seolah sinyal muncul pada harga sekarang
 			size(now, r.Free)
 		}
-		r.Items = append(r.Items, out)
+		items[at[name]] = out
 	}
+	r.Items = items
 	return r
 }

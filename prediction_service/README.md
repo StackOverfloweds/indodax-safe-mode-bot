@@ -1,8 +1,9 @@
 # Layanan agen dan prediksi
 
-Dua bagian yang berdiri sendiri:
+Tiga bagian yang berdiri sendiri:
 
 - **Agen reinforcement learning** memutuskan kapan membeli, menahan, dan menjual, dan terus belajar.
+- **Peringkat peluang** memperkirakan untung atau rugi tiap koin dari 15 menit sampai 30 hari.
 - **Model prediksi gejolak** (GRU) hanya memberi informasi; lihat [bagian bawah](#model-prediksi-gejolak).
 
 ## Agen
@@ -58,6 +59,36 @@ masih rugi di tahun pertama. Syarat dihitung ulang setiap kali agen belajar; izi
 - Agen tidak menjawab 10 menit setelah candle tutup: bot kembali ke strategi tren.
 - Belajar gagal atau datanya terpotong: agen lama tetap dipakai dan izin mode live dicabut.
 
+## Peringkat peluang
+
+Untuk setiap koin dan jangka waktu, layanan memperkirakan peluang **untung** (naik melebihi biaya beli dan
+jual, 0,81%), **rugi** (turun sejauh itu juga), atau **datar**. Jangka 15 menit dan 1 jam memakai candle
+15 menit dan belajar setiap hari; sisanya memakai candle 4 jam dan belajar setiap minggu.
+
+Setiap perkiraan dicatat sebelum kejadiannya. Jangka waktu yang catatannya buruk otomatis ditarik ke
+rata-rata kejadian, sehingga angkanya tidak berpura-pura tahu.
+
+| Jangka waktu | Lebih baik dari menebak rata-rata | Arah (0,5 = acak) | Bisa dipakai |
+|---|---|---|---|
+| 15 menit | +11,6% | 0,521 | Besar gerakan saja |
+| 1 jam | +6,0% | 0,495 | Besar gerakan saja |
+| 4 jam | +6,4% | 0,533 | Besar gerakan, arah sedikit |
+| 1 hari | +2,6% | 0,538 | Besar gerakan, arah sedikit |
+| 7 hari | -0,7% | 0,512 | Tidak |
+| 30 hari | -5,3% | 0,331 | Tidak |
+
+Peluang 1 hari yang tinggi cenderung berlebihan: pada sepersepuluh perkiraan teratas, layanan menyebut 49%
+dan yang benar-benar untung 43%.
+
+Dampaknya bila dipakai pada 10 koin utama dengan keputusan beli dan jual dari agen:
+
+- **Urutan beli menurut peluang 1 hari** (dipakai bot): setara atau sedikit lebih baik dari urutan daftar,
+  tetapi selisihnya masih dalam rentang urutan acak. Hanya berpengaruh bila jatah koin sedikit.
+- **Hanya membeli bila peluang untung lebih besar dari rugi** (tidak dipakai): tidak konsisten.
+  Pada 2023-2024 hasilnya turun atau sama, pada 2025-2026 kadang lebih baik.
+- **Agen memilih dari semua koin yang lolos saringan** (tidak dipakai): lebih buruk dari 10 koin utama di
+  10 dari 12 perbandingan pada 2025-2026.
+
 ## Menjalankan
 
 Dari folder utama repo (butuh Python 3.11-3.13 atau `uv`):
@@ -65,6 +96,7 @@ Dari folder utama repo (butuh Python 3.11-3.13 atau `uv`):
 ```bash
 make setup-dl
 make train-rl  # mengunduh candle lalu melatih agen, sekitar 5 menit
+make train-forecast  # peringkat peluang; pertama kali sekitar 15 menit
 make restart   # menjalankan layanan ini bersama bot dan mengisi DL_URL
 ```
 
@@ -76,6 +108,7 @@ agar agen mendapat candle baru.
 | `GET /health` | Keadaan layanan |
 | `POST /v1/decide` | Keputusan agen beserta alasannya |
 | `GET /v1/agent` | Rapor dan perkembangan belajar |
+| `GET /v1/forecast?pairs=btc_idr,eth_idr` | Peluang tiap koin dan rapornya |
 | `POST /v1/predict` | Prediksi gejolak |
 
 Kedua `POST` menerima `{"candles": [[time, open, high, low, close, volume], ...]}` minimal 1260 candle tertutup.

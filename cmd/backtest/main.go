@@ -56,7 +56,7 @@ func main() {
 	md := indodax.New(cfg.PublicURL)
 	md.Gate = ratelimit.New(filepath.Join(cfg.DataDir, "ratelimit"))
 	md.SellTax = cfg.SellTaxPct / 100
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute) // candle 15 menit perlu belasan menit
 	defer cancel()
 
 	if !*download {

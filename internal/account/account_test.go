@@ -48,6 +48,10 @@ func TestReader(t *testing.T) {
 	if d := r.read(ctx); d != rejectedEvery {
 		t.Errorf("key yang ditolak dicoba lagi setelah %s", d)
 	}
+	balErr = &exchange.APIError{Code: "-1021"}
+	if d := r.read(ctx); d != every {
+		t.Errorf("jaringan lambat dianggap key salah: %s", d)
+	}
 	balErr = nil
 	r.read(ctx)
 	if s := r.Snapshot(); s.State != OK || s.Error != "" {

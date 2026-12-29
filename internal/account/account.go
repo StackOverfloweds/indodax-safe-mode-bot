@@ -118,7 +118,7 @@ func (r *Reader) read(ctx context.Context) time.Duration {
 	r.snap = next
 	r.mu.Unlock()
 	var rejected *exchange.APIError
-	if errors.As(err, &rejected) {
+	if errors.As(err, &rejected) && !exchange.Late(err) {
 		return rejectedEvery
 	}
 	return every

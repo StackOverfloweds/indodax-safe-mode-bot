@@ -40,7 +40,10 @@ func (b *fakeBot) Events() []engine.Event {
 	return []engine.Event{{Message: "lama"}, {Message: "baru"}}
 }
 func (b *fakeBot) Trace(after int64) engine.Trace { return engine.Trace{Last: after} }
-func (b *fakeBot) Equity() []store.EquityPoint    { return nil }
+func (b *fakeBot) Recommend(a account.Snapshot) engine.Recommendation {
+	return engine.Recommendation{State: a.State}
+}
+func (b *fakeBot) Equity() []store.EquityPoint { return nil }
 
 func TestDashboardData(t *testing.T) {
 	h := Handler(&fakeBot{}, account.Fixed(account.Off).Snapshot, token, nil)
@@ -89,7 +92,7 @@ func TestAuth(t *testing.T) {
 	if w := call(t, h, "GET", "/api/v1/health", nil); w.Code != 200 {
 		t.Errorf("health: %d", w.Code)
 	}
-	for _, p := range []string{"GET /api/v1/status", "GET /api/v1/candles?pair=btc_idr", "GET /api/v1/trades", "GET /api/v1/ticks?pair=btc_idr", "GET /api/v1/events", "GET /api/v1/equity", "GET /api/v1/trace", "GET /api/v1/account", "POST /api/v1/entries/pause", "POST /api/v1/entries/resume"} {
+	for _, p := range []string{"GET /api/v1/status", "GET /api/v1/candles?pair=btc_idr", "GET /api/v1/trades", "GET /api/v1/ticks?pair=btc_idr", "GET /api/v1/events", "GET /api/v1/equity", "GET /api/v1/trace", "GET /api/v1/account", "GET /api/v1/recommendation", "POST /api/v1/entries/pause", "POST /api/v1/entries/resume"} {
 		method, path, _ := strings.Cut(p, " ")
 		for _, a := range []string{"", token, "Bearer ", "Bearer salah", "Basic " + token} {
 			if w := call(t, h, method, path, map[string]string{"Authorization": a}); w.Code != 401 {
@@ -172,7 +175,7 @@ func TestOpenAPIMatchesTypes(t *testing.T) {
 		"Position": reflect.TypeOf(engine.PositionStatus{}), "Entry": reflect.TypeOf(engine.EntryStatus{}),
 		"Candle": reflect.TypeOf(candle{}), "TradeList": reflect.TypeOf(tradeList{}), "Trade": reflect.TypeOf(store.Trade{}),
 		"Tick": reflect.TypeOf(engine.Tick{}), "Step": reflect.TypeOf(engine.Step{}), "Trace": reflect.TypeOf(engine.Trace{}),
-		"Asset": reflect.TypeOf(engine.Asset{}), "Account": reflect.TypeOf(account.Snapshot{}), "AccountAsset": reflect.TypeOf(account.Asset{}), "Cycle": reflect.TypeOf(engine.Cycle{}), "Event": reflect.TypeOf(engine.Event{}), "EquityPoint": reflect.TypeOf(store.EquityPoint{}),
+		"Asset": reflect.TypeOf(engine.Asset{}), "Recommendation": reflect.TypeOf(engine.Recommendation{}), "Suggestion": reflect.TypeOf(engine.Suggestion{}), "Account": reflect.TypeOf(account.Snapshot{}), "AccountAsset": reflect.TypeOf(account.Asset{}), "Cycle": reflect.TypeOf(engine.Cycle{}), "Event": reflect.TypeOf(engine.Event{}), "EquityPoint": reflect.TypeOf(store.EquityPoint{}),
 	} {
 		m := regexp.MustCompile(`(?s)(?:^|\n)    ` + name + `:\n.*?required: \[([^\]]*)\]`).FindStringSubmatch(schemas)
 		if m == nil {

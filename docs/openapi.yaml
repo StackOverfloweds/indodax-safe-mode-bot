@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Indodax Safe Mode Bot API
-  version: 1.3.0
+  version: 1.4.0
   description: Dipakai dashboard. Semua waktu berformat RFC 3339 kecuali disebutkan lain; semua nilai uang dalam IDR.
 servers:
   - url: http://127.0.0.1:8080
@@ -124,6 +124,17 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Account" }
         "401": { $ref: "#/components/responses/Error" }
+  /api/v1/recommendation:
+    get:
+      operationId: getRecommendation
+      description: Saran per koin untuk rupiah di akun Indodax, dengan perhitungan yang sama seperti mode live. Tidak pernah mengirim order.
+      responses:
+        "200":
+          description: Saran terbaru
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Recommendation" }
+        "401": { $ref: "#/components/responses/Error" }
   /api/v1/entries/pause:
     post:
       operationId: pauseEntries
@@ -196,6 +207,33 @@ components:
           type: array
           description: IDR dulu, lalu menurut nilai
           items: { $ref: "#/components/schemas/AccountAsset" }
+    Recommendation:
+      type: object
+      required: [state, updated_at, capital, free, slot, min_capital, fits, items]
+      properties:
+        state: { type: string, enum: ["off", live, loading, ok, error], description: Keadaan pembacaan saldo }
+        updated_at: { type: string, format: date-time }
+        capital: { type: number, description: Seluruh rupiah di akun; koin pribadi tidak dihitung }
+        free: { type: number }
+        slot: { type: number, description: Jatah terbesar per koin }
+        min_capital: { type: number, description: Modal agar semua koin bisa dibeli; 0 bila belum diketahui }
+        fits: { type: integer, description: Jumlah koin terbanyak yang cocok untuk modal ini }
+        items:
+          type: array
+          description: Kosong sebelum saldo terbaca
+          items: { $ref: "#/components/schemas/Suggestion" }
+    Suggestion:
+      type: object
+      required: [pair, action, reason, amount, qty, stop, loss, owned]
+      properties:
+        pair: { type: string }
+        action: { type: string, enum: [buy, sell, hold, wait] }
+        reason: { type: string }
+        amount: { type: number, description: "Rupiah yang disarankan; untuk wait, perkiraan bila sinyal muncul pada harga sekarang (0 = tidak bisa dibeli)" }
+        qty: { type: number }
+        stop: { type: number, description: "Harga stop loss; untuk hold, batas jual strategi" }
+        loss: { type: number, description: Perkiraan rugi bila stop loss kena, termasuk biaya }
+        owned: { type: number, description: Nilai koin ini yang sudah ada di akun }
     AccountAsset:
       type: object
       required: [asset, free, held, price]

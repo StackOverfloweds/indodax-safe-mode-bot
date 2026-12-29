@@ -37,6 +37,7 @@ type Bot interface {
 	Events() []engine.Event
 	Trace(after int64) engine.Trace
 	Equity() []store.EquityPoint
+	Recommend(account.Snapshot) engine.Recommendation
 }
 
 type candle struct {
@@ -118,6 +119,9 @@ func Handler(bot Bot, acct func() account.Snapshot, token string, origins []stri
 	})
 	private.HandleFunc("GET /api/v1/account", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, http.StatusOK, acct())
+	})
+	private.HandleFunc("GET /api/v1/recommendation", func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, http.StatusOK, bot.Recommend(acct()))
 	})
 	for path, paused := range map[string]bool{"pause": true, "resume": false} {
 		private.HandleFunc("POST /api/v1/entries/"+path, func(w http.ResponseWriter, _ *http.Request) {

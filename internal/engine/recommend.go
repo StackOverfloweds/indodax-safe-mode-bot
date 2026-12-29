@@ -2,7 +2,6 @@ package engine
 
 import (
 	"fmt"
-	"slices"
 	"time"
 
 	"safe-mode/internal/account"
@@ -31,8 +30,8 @@ type Recommendation struct {
 	Capital    float64       `json:"capital"`    // seluruh rupiah di akun
 	Free       float64       `json:"free"`
 	Slot       float64       `json:"slot"`        // jatah per koin
-	MinCapital float64       `json:"min_capital"` // agar semua koin bisa dibeli; 0 bila belum diketahui atau jatah diatur tetap
-	Fits       int           `json:"fits"`        // jumlah koin terbanyak yang cocok untuk modal ini
+	MinCapital float64       `json:"min_capital"` // modal terkecil untuk satu pembelian
+	Fits       int           `json:"fits"`        // jumlah koin yang bisa dipegang sekaligus dengan modal ini
 	Items      []Suggestion  `json:"items"`
 }
 
@@ -55,13 +54,13 @@ func (e *Engine) Recommend(a account.Snapshot) Recommendation {
 	e.snapMu.RUnlock()
 
 	p := e.cfg.Policy
-	share := r.Capital / float64(len(e.cfg.Pairs))
+	r.MinCapital, r.Fits = max(p.MinModal, p.Modal), p.Slots(r.Capital)
+	share := r.Capital / float64(max(1, r.Fits))
 	r.Slot = share * p.MaxPositionPct / 100
 	if p.Modal > 0 {
 		r.Slot = p.Modal * p.MaxPositionPct / 100
 	}
-	free := r.Free
-	var needs []float64
+	free, buys := r.Free, 0
 	for _, s := range pairs {
 		rule, ok := rules[s.Pair]
 		out := Suggestion{Pair: s.Pair, Action: "wait", Reason: "Data harga belum lengkap", Owned: owned[exchange.Coin(s.Pair)] * s.Bid}
@@ -70,9 +69,6 @@ func (e *Engine) Recommend(a account.Snapshot) Recommendation {
 			continue
 		}
 		tick := exchange.Ticker{Last: s.Last, Bid: s.Bid, Ask: s.Ask}
-		if need := p.MinShare(tick, s.Signal, rule); need > 0 {
-			needs = append(needs, need)
-		}
 		scale := 1.0
 		if e.cfg.Sizing && s.Advice != nil && s.Advice.CandleTime.Equal(s.Signal.CandleTime) {
 			scale = s.Advice.Scale
@@ -95,6 +91,8 @@ func (e *Engine) Recommend(a account.Snapshot) Recommendation {
 			out.Reason = "Jual bila candle tutup di bawah Rp" + price(s.Signal.ExitLevel)
 		case s.Signal.Action == strategy.Buy && !rule.Tradable:
 			out.Reason = "Sinyal beli, tetapi pasar dihentikan bursa"
+		case s.Signal.Action == strategy.Buy && r.Fits > 0 && buys >= r.Fits:
+			out.Reason = fmt.Sprintf("Sinyal beli, tetapi modal ini hanya cukup untuk %d koin", r.Fits)
 		case s.Signal.Action == strategy.Buy:
 			if why := size(s.Signal, free); why != "" {
 				out.Reason = "Sinyal beli, tetapi " + why
@@ -102,6 +100,7 @@ func (e *Engine) Recommend(a account.Snapshot) Recommendation {
 			}
 			out.Action, out.Reason = "buy", "Harga menembus tertinggi 30 hari dan tren naik"
 			free -= out.Amount
+			buys++
 		default:
 			out.Reason = fmt.Sprintf("Perlu naik %s ke Rp%s", percent((level/s.Last-1)*100), price(level))
 			if s.Last > level {
@@ -113,28 +112,5 @@ func (e *Engine) Recommend(a account.Snapshot) Recommendation {
 		}
 		r.Items = append(r.Items, out)
 	}
-	r.Fits, r.MinCapital = fit(needs, r.Capital, p.Modal)
-	if len(needs) < len(e.cfg.Pairs) {
-		r.MinCapital = 0
-	}
 	return r
-}
-
-// fit menghitung jumlah koin terbanyak yang jatahnya masih cukup, dan modal agar semuanya
-// cukup. needs adalah jatah minimum tiap koin.
-func fit(needs []float64, capital, fixed float64) (n int, all float64) {
-	slices.Sort(needs)
-	for i, need := range needs {
-		share := capital / float64(i+1)
-		if fixed > 0 {
-			share = min(fixed, capital)
-		}
-		if share >= need {
-			n = i + 1
-		}
-	}
-	if len(needs) > 0 && fixed <= 0 {
-		all = needs[len(needs)-1] * float64(len(needs))
-	}
-	return n, all
 }

@@ -30,7 +30,7 @@ func TestRecommendMatchesEngine(t *testing.T) {
 	if it.Loss <= it.Amount*(1-it.Stop/1_000_000)*0.99 || it.Loss >= it.Amount {
 		t.Errorf("rugi %.0f tidak wajar", it.Loss)
 	}
-	if got.Capital != 1_000_000 || got.Fits != 1 || got.MinCapital <= 0 || got.MinCapital >= 1_000_000 {
+	if got.Capital != 1_000_000 || got.Fits != 1 || got.MinCapital != 20_000 {
 		t.Errorf("%+v", got)
 	}
 }
@@ -67,18 +67,5 @@ func TestRecommendActions(t *testing.T) {
 	r.e.refreshSnapshot()
 	if it := r.e.Recommend(wallet(1_000_000, 0)).Items[0]; it.Action != "wait" || it.Amount != 0 {
 		t.Errorf("data basi dipakai: %+v", it)
-	}
-}
-
-func TestFit(t *testing.T) {
-	needs := func() []float64 { return []float64{40, 25, 50} }
-	for _, tc := range []struct {
-		capital, fixed float64
-		n              int
-		all            float64
-	}{{150, 0, 3, 150}, {149, 0, 2, 150}, {30, 0, 1, 150}, {24, 0, 0, 150}, {100, 45, 2, 0}, {30, 45, 1, 0}} {
-		if n, all := fit(needs(), tc.capital, tc.fixed); n != tc.n || all != tc.all {
-			t.Errorf("%+v: %d %v", tc, n, all)
-		}
 	}
 }

@@ -66,6 +66,9 @@ type Pair struct {
 	EnteredCandle time.Time `json:"entered_candle"`
 }
 
+// Busy bernilai true selama bot masih punya posisi atau order di pair ini.
+func (p *Pair) Busy() bool { return p.Position != nil || p.Exit != nil || len(p.Entries) > 0 }
+
 type State struct {
 	Day   risk.Day         `json:"day"`
 	Pairs map[string]*Pair `json:"pairs"`

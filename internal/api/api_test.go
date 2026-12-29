@@ -16,8 +16,11 @@ import (
 	"safe-mode/internal/advisor"
 	"safe-mode/internal/engine"
 	"safe-mode/internal/exchange"
+	"safe-mode/internal/scan"
 	"safe-mode/internal/store"
 )
+
+var noScan = scan.New(scan.Config{Mode: "off"}, nil).Result
 
 const token = "token-uji-yang-cukup-panjang"
 
@@ -46,8 +49,8 @@ func (b *fakeBot) Recommend(a account.Snapshot) engine.Recommendation {
 func (b *fakeBot) Equity() []store.EquityPoint { return nil }
 
 func TestDashboardData(t *testing.T) {
-	h := Handler(&fakeBot{}, account.Fixed(account.Off).Snapshot, token, nil)
-	for path, want := range map[string]string{"/api/v1/ticks?pair=btc_idr": "[]", "/api/v1/equity": "[]", "/api/v1/account": `{"state":"off","error":"","updated_at":"0001-01-01T00:00:00Z","assets":[]}`, "/api/v1/trace?after=7": `{"last":7,"steps":[]}`} {
+	h := Handler(&fakeBot{}, account.Fixed(account.Off).Snapshot, noScan, token, nil)
+	for path, want := range map[string]string{"/api/v1/ticks?pair=btc_idr": "[]", "/api/v1/equity": "[]", "/api/v1/account": `{"state":"off","error":"","updated_at":"0001-01-01T00:00:00Z","assets":[]}`, "/api/v1/scan": `{"mode":"off","total":0,"scanned":0,"updated_at":"0001-01-01T00:00:00Z","coins":[]}`, "/api/v1/trace?after=7": `{"last":7,"steps":[]}`} {
 		if w := call(t, h, "GET", path, auth); w.Code != 200 || w.Body.String() != want {
 			t.Errorf("%s: %d %s", path, w.Code, w.Body)
 		}
@@ -88,11 +91,11 @@ var auth = map[string]string{"Authorization": "Bearer " + token}
 
 func TestAuth(t *testing.T) {
 	bot := &fakeBot{}
-	h := Handler(bot, account.Fixed(account.Off).Snapshot, token, nil)
+	h := Handler(bot, account.Fixed(account.Off).Snapshot, noScan, token, nil)
 	if w := call(t, h, "GET", "/api/v1/health", nil); w.Code != 200 {
 		t.Errorf("health: %d", w.Code)
 	}
-	for _, p := range []string{"GET /api/v1/status", "GET /api/v1/candles?pair=btc_idr", "GET /api/v1/trades", "GET /api/v1/ticks?pair=btc_idr", "GET /api/v1/events", "GET /api/v1/equity", "GET /api/v1/trace", "GET /api/v1/account", "GET /api/v1/recommendation", "POST /api/v1/entries/pause", "POST /api/v1/entries/resume"} {
+	for _, p := range []string{"GET /api/v1/status", "GET /api/v1/candles?pair=btc_idr", "GET /api/v1/trades", "GET /api/v1/ticks?pair=btc_idr", "GET /api/v1/events", "GET /api/v1/equity", "GET /api/v1/trace", "GET /api/v1/account", "GET /api/v1/recommendation", "GET /api/v1/scan", "POST /api/v1/entries/pause", "POST /api/v1/entries/resume"} {
 		method, path, _ := strings.Cut(p, " ")
 		for _, a := range []string{"", token, "Bearer ", "Bearer salah", "Basic " + token} {
 			if w := call(t, h, method, path, map[string]string{"Authorization": a}); w.Code != 401 {
@@ -103,14 +106,14 @@ func TestAuth(t *testing.T) {
 			t.Errorf("%s: %d %s", p, w.Code, w.Body)
 		}
 	}
-	if w := call(t, Handler(bot, account.Fixed(account.Off).Snapshot, "", nil), "GET", "/api/v1/status", map[string]string{"Authorization": "Bearer "}); w.Code != 401 {
+	if w := call(t, Handler(bot, account.Fixed(account.Off).Snapshot, noScan, "", nil), "GET", "/api/v1/status", map[string]string{"Authorization": "Bearer "}); w.Code != 401 {
 		t.Error("token kosong tidak boleh membuka API")
 	}
 }
 
 func TestPauseResume(t *testing.T) {
 	bot := &fakeBot{}
-	h := Handler(bot, account.Fixed(account.Off).Snapshot, token, nil)
+	h := Handler(bot, account.Fixed(account.Off).Snapshot, noScan, token, nil)
 	if w := call(t, h, "GET", "/api/v1/entries/pause", auth); w.Code != 405 || bot.paused {
 		t.Errorf("GET tidak boleh mengubah keadaan: %d", w.Code)
 	}
@@ -123,7 +126,7 @@ func TestPauseResume(t *testing.T) {
 }
 
 func TestCORS(t *testing.T) {
-	h := Handler(&fakeBot{}, account.Fixed(account.Off).Snapshot, token, []string{"http://localhost:5173"})
+	h := Handler(&fakeBot{}, account.Fixed(account.Off).Snapshot, noScan, token, []string{"http://localhost:5173"})
 	for origin, want := range map[string]string{"http://localhost:5173": "http://localhost:5173", "https://jahat.example": "", "": ""} {
 		w := call(t, h, "OPTIONS", "/api/v1/status", map[string]string{"Origin": origin})
 		if got := w.Header().Get("Access-Control-Allow-Origin"); got != want || w.Code != 204 {
@@ -134,7 +137,7 @@ func TestCORS(t *testing.T) {
 
 func TestCandlesAndTrades(t *testing.T) {
 	bot := &fakeBot{trades: []store.Trade{{ID: "1", PnL: 10}, {ID: "2", PnL: -4}, {ID: "3", PnL: 1}}}
-	h := Handler(bot, account.Fixed(account.Off).Snapshot, token, nil)
+	h := Handler(bot, account.Fixed(account.Off).Snapshot, noScan, token, nil)
 	if w := call(t, h, "GET", "/api/v1/candles?pair=x", auth); w.Code != 404 {
 		t.Errorf("pair asing: %d", w.Code)
 	}
@@ -151,7 +154,7 @@ func TestCandlesAndTrades(t *testing.T) {
 			t.Errorf("limit=%s: %d", v, w.Code)
 		}
 	}
-	if b := call(t, Handler(&fakeBot{}, account.Fixed(account.Off).Snapshot, token, nil), "GET", "/api/v1/trades", auth).Body.String(); !strings.Contains(b, `"trades":[]`) {
+	if b := call(t, Handler(&fakeBot{}, account.Fixed(account.Off).Snapshot, noScan, token, nil), "GET", "/api/v1/trades", auth).Body.String(); !strings.Contains(b, `"trades":[]`) {
 		t.Errorf("riwayat kosong harus berupa array: %s", b)
 	}
 }
@@ -175,7 +178,7 @@ func TestOpenAPIMatchesTypes(t *testing.T) {
 		"Position": reflect.TypeOf(engine.PositionStatus{}), "Entry": reflect.TypeOf(engine.EntryStatus{}),
 		"Candle": reflect.TypeOf(candle{}), "TradeList": reflect.TypeOf(tradeList{}), "Trade": reflect.TypeOf(store.Trade{}),
 		"Tick": reflect.TypeOf(engine.Tick{}), "Step": reflect.TypeOf(engine.Step{}), "Trace": reflect.TypeOf(engine.Trace{}),
-		"Asset": reflect.TypeOf(engine.Asset{}), "Recommendation": reflect.TypeOf(engine.Recommendation{}), "Suggestion": reflect.TypeOf(engine.Suggestion{}), "Account": reflect.TypeOf(account.Snapshot{}), "AccountAsset": reflect.TypeOf(account.Asset{}), "Cycle": reflect.TypeOf(engine.Cycle{}), "Event": reflect.TypeOf(engine.Event{}), "EquityPoint": reflect.TypeOf(store.EquityPoint{}),
+		"Asset": reflect.TypeOf(engine.Asset{}), "Scan": reflect.TypeOf(scan.Result{}), "Coin": reflect.TypeOf(scan.Coin{}), "Recommendation": reflect.TypeOf(engine.Recommendation{}), "Suggestion": reflect.TypeOf(engine.Suggestion{}), "Account": reflect.TypeOf(account.Snapshot{}), "AccountAsset": reflect.TypeOf(account.Asset{}), "Cycle": reflect.TypeOf(engine.Cycle{}), "Event": reflect.TypeOf(engine.Event{}), "EquityPoint": reflect.TypeOf(store.EquityPoint{}),
 	} {
 		m := regexp.MustCompile(`(?s)(?:^|\n)    ` + name + `:\n.*?required: \[([^\]]*)\]`).FindStringSubmatch(schemas)
 		if m == nil {

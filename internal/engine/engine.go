@@ -64,6 +64,8 @@ type Config struct {
 	Policy    risk.Policy
 	Advisor   Advisor // boleh nil
 	Sizing    bool    // saran Advisor boleh mengecilkan posisi
+	// Candidates menambah koin di luar Pairs yang sedang layak dibeli; boleh nil.
+	Candidates func() []string
 }
 
 type Engine struct {
@@ -74,9 +76,11 @@ type Engine struct {
 	now      func() time.Time
 	evaluate func([]exchange.Candle) strategy.Signal
 
-	// st dan mem hanya disentuh goroutine yang menjalankan Step.
+	// st, mem, dan pairs hanya disentuh goroutine yang menjalankan Step.
 	st  store.State
 	mem map[string]*memory
+	// pairs adalah Config.Pairs, koin lain yang masih dipegang bot, lalu kandidat.
+	pairs []string
 	// Setelah layanan prediksi gagal, semua pair menunggu sampai adviseAt.
 	adviseAt   time.Time
 	adviseDown bool
@@ -115,19 +119,7 @@ type memory struct {
 func New(cfg Config, ex exchange.Exchange, db *store.Store, st store.State, n Notifier) (*Engine, error) {
 	e := &Engine{cfg: cfg, ex: ex, db: db, notifier: n, now: time.Now, evaluate: strategy.Evaluate,
 		st: st, mem: map[string]*memory{}, chart: map[string][]exchange.Candle{}, ticks: map[string][]Tick{}}
-	configured := map[string]bool{}
-	for _, p := range cfg.Pairs {
-		configured[p] = true
-		e.mem[p] = &memory{signal: strategy.Signal{Action: strategy.Wait}}
-		if e.st.Pairs[p] == nil {
-			e.st.Pairs[p] = &store.Pair{}
-		}
-	}
-	for name, p := range st.Pairs {
-		if !configured[name] && (p.Position != nil || p.Exit != nil || len(p.Entries) > 0) {
-			return nil, fmt.Errorf("%s masih punya posisi atau order milik bot; masukkan kembali ke TRADING_PAIRS", name)
-		}
-	}
+	e.selectPairs()
 	e.snap = Status{Mode: cfg.Mode, Timeframe: cfg.Timeframe, StartedAt: e.now(), Wallet: []Asset{},
 		Cycle: Cycle{IntervalMS: cfg.Interval.Milliseconds()}}
 	e.refreshSnapshot()
@@ -153,7 +145,8 @@ func (e *Engine) Run(ctx context.Context) {
 func (e *Engine) Step(ctx context.Context) {
 	start := time.Now()
 	failed := 0
-	for _, pair := range e.cfg.Pairs {
+	e.selectPairs()
+	for _, pair := range e.pairs {
 		c, cancel := context.WithTimeout(ctx, stepTimeout)
 		err := e.stepPair(c, pair)
 		cancel()
@@ -166,18 +159,73 @@ func (e *Engine) Step(ctx context.Context) {
 	e.finishCycle(time.Since(start), failed)
 }
 
+// selectPairs menyusun koin yang diperiksa siklus ini. Koin yang masih punya posisi atau
+// order selalu ikut, juga setelah restart atau bila sudah dihapus dari pengaturan.
+func (e *Engine) selectPairs() {
+	want := slices.Clone(e.cfg.Pairs)
+	add := func(names []string) {
+		for _, name := range names {
+			if !slices.Contains(want, name) {
+				want = append(want, name)
+			}
+		}
+	}
+	var held []string
+	for name, p := range e.st.Pairs {
+		if p.Busy() {
+			held = append(held, name)
+		}
+	}
+	slices.Sort(held)
+	add(held)
+	if e.cfg.Candidates != nil {
+		add(e.cfg.Candidates())
+	}
+	for _, name := range want {
+		if e.mem[name] == nil {
+			e.mem[name] = &memory{signal: strategy.Signal{Action: strategy.Wait}}
+			if !slices.Contains(e.cfg.Pairs, name) {
+				e.trace("candle", name, "Ditambahkan ke pantauan")
+			}
+		}
+		if e.st.Pairs[name] == nil {
+			e.st.Pairs[name] = &store.Pair{}
+		}
+	}
+	for name := range e.mem {
+		if !slices.Contains(want, name) {
+			delete(e.mem, name)
+			e.snapMu.Lock()
+			delete(e.chart, name)
+			delete(e.ticks, name)
+			e.snapMu.Unlock()
+		}
+	}
+	e.pairs = want
+}
+
+// openPositions menghitung koin yang sedang dipegang atau dibeli bot.
+func (e *Engine) openPositions() (n int) {
+	for _, p := range e.st.Pairs {
+		if p.Busy() {
+			n++
+		}
+	}
+	return n
+}
+
 func (e *Engine) finishCycle(took time.Duration, failed int) {
 	e.snapMu.Lock()
 	e.snap.Cycle.Count++
 	e.snap.Cycle.FinishedAt, e.snap.Cycle.DurationMS = e.now(), took.Milliseconds()
 	free, held := e.snap.IDRFree, e.snap.IDRHeld
 	e.snapMu.Unlock()
-	if failed < len(e.cfg.Pairs) {
+	if failed < len(e.pairs) {
 		e.trace("balance", "", "Saldo Rp%s bebas, Rp%s tertahan order", price(free), price(held))
 	}
-	result := fmt.Sprintf("%d koin diperiksa", len(e.cfg.Pairs))
+	result := fmt.Sprintf("%d koin diperiksa", len(e.pairs))
 	if failed > 0 {
-		result = fmt.Sprintf("%d dari %d koin gagal diperiksa", failed, len(e.cfg.Pairs))
+		result = fmt.Sprintf("%d dari %d koin gagal diperiksa", failed, len(e.pairs))
 	}
 	e.trace("cycle", "", "Siklus selesai: %s dalam %s detik", result, strings.Replace(fmt.Sprintf("%.1f", took.Seconds()), ".", ",", 1))
 }
@@ -449,7 +497,15 @@ func (e *Engine) enter(ctx context.Context, pair string, rules exchange.Rules, i
 	case !e.cfg.Policy.CooledDown(e.now(), p.LastBuy, p.LastSell):
 		return skip("cooldown")
 	}
-	share := e.equity(idr.Total()) / float64(len(e.cfg.Pairs))
+	equity := e.equity(idr.Total())
+	slots := e.cfg.Policy.Slots(equity)
+	switch {
+	case slots == 0:
+		return skip("modal di bawah Rp" + price(e.cfg.Policy.MinModal))
+	case e.openPositions() >= slots:
+		return skip(fmt.Sprintf("sudah memegang %d koin, batas untuk modal ini", slots))
+	}
+	share := equity / float64(slots)
 	scale := 1.0
 	if a := m.advice; e.cfg.Sizing && a != nil && a.CandleTime.Equal(m.signal.CandleTime) {
 		scale = a.Scale
@@ -729,7 +785,7 @@ func (e *Engine) syncExit(ctx context.Context, pair string, rules exchange.Rules
 func (e *Engine) shutdown() {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	for _, pair := range e.cfg.Pairs {
+	for _, pair := range e.pairs {
 		p := e.st.Pairs[pair]
 		if len(p.Entries) > 0 {
 			err := e.cancelEntries(ctx, pair, func(store.EntryOrder) bool { return true }, p.Entries)

@@ -35,7 +35,9 @@ type Config struct {
 	DataDir   string
 
 	Pairs        []string
-	Timeframe    int // menit per candle
+	Timeframe    int     // menit per candle
+	ScanMode     string  // trade, watch, off
+	ScanVolume   float64 // rupiah per hari agar koin di luar Pairs boleh dibeli
 	PollInterval time.Duration
 
 	TakeProfitPct  float64 // 0 = nonaktif
@@ -44,7 +46,8 @@ type Config struct {
 	MaxDailyLoss   float64 // persen dari modal, 0 = nonaktif
 	Modal          float64 // jatah IDR per pair, 0 = ekuitas dibagi rata
 	MaxPositionPct float64 // persen modal yang boleh dipakai per entry
-	MinModal       float64
+	MinModal       float64 // nilai beli terkecil
+	MaxPositions   int     // koin yang dipegang sekaligus
 	SellTaxPct     float64 // PPh final atas nilai jual
 	BuyCooldown    time.Duration
 	SellCooldown   time.Duration
@@ -117,6 +120,8 @@ func FromEnv(getenv func(string) string) (*Config, error) {
 
 		Pairs:        r.list("TRADING_PAIRS", DefaultPairs),
 		Timeframe:    r.integer("TIMEFRAME_MINUTES", 240),
+		ScanMode:     r.str("SCAN_COINS", "trade"),
+		ScanVolume:   r.float("SCAN_MIN_VOLUME_IDR", 500_000_000),
 		PollInterval: r.seconds("POLL_DELAY_SECONDS", 10),
 
 		TakeProfitPct:  r.float("TAKE_PROFIT_PERCENT", 0),
@@ -125,7 +130,8 @@ func FromEnv(getenv func(string) string) (*Config, error) {
 		MaxDailyLoss:   r.float("MAX_DAILY_LOSS_PERCENT", 5),
 		Modal:          r.float("MODAL_IDR", 0),
 		MaxPositionPct: r.float("MAX_POSITION_PERCENT", 100),
-		MinModal:       r.float("MIN_MODAL", 20000),
+		MinModal:       r.float("MIN_MODAL", 50000),
+		MaxPositions:   r.integer("MAX_POSITIONS", 10),
 		SellTaxPct:     r.float("SELL_TAX_PERCENT", 0.21),
 		BuyCooldown:    r.seconds("BUY_COOLDOWN_SECONDS", 120),
 		SellCooldown:   r.seconds("SELL_COOLDOWN_SECONDS", 120),
@@ -207,6 +213,17 @@ func (r *reader) check(c *Config) {
 	}
 	if c.Modal < 0 || c.MinModal <= 0 || c.PaperBalance <= 0 {
 		r.fail("MODAL_IDR tidak boleh negatif; MIN_MODAL dan PAPER_BALANCE_IDR harus lebih dari 0")
+	}
+	if c.MaxPositions < 1 {
+		r.fail("MAX_POSITIONS minimal 1")
+	}
+	switch c.ScanMode {
+	case "trade", "watch", "off":
+	default:
+		r.fail("SCAN_COINS harus trade, watch, atau off")
+	}
+	if c.ScanVolume < 0 {
+		r.fail("SCAN_MIN_VOLUME_IDR tidak boleh negatif")
 	}
 	if u, err := url.Parse(c.DLURL); c.DLURL != "" && (err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "") {
 		r.fail("DL_URL harus berupa alamat http, misalnya http://127.0.0.1:8000")

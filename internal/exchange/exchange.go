@@ -39,6 +39,12 @@ type Ticker struct {
 	Time                      time.Time
 }
 
+// Quote adalah harga satu pasar rupiah, untuk menilai banyak koin sekaligus.
+type Quote struct {
+	Pair                   string
+	Last, Bid, Ask, Volume float64 // Volume dalam IDR, 24 jam terakhir
+}
+
 type Candle struct {
 	Time                           time.Time
 	Open, High, Low, Close, Volume float64

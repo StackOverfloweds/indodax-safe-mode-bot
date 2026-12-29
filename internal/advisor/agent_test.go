@@ -37,6 +37,26 @@ func TestDecide(t *testing.T) {
 	}
 }
 
+func TestForecast(t *testing.T) {
+	for body, ok := range map[string]bool{
+		`{"coins":[{"pair":"a_idr","outlook":[{"horizon":"1 hari","gain":0.4,"flat":0.3,"loss":0.3,"trust":0.9}]}],"horizons":[],"lessons":2,"cost":0.81,"error":""}`: true,
+		`{"coins":[{"pair":"a_idr","outlook":[{"horizon":"1 hari","gain":0.9,"flat":0.3,"loss":0.3}]}]}`:                                                              false,
+		`{"coins":[{"pair":"a_idr","outlook":[{"horizon":"1 hari","gain":1.4,"flat":-0.4,"loss":0}]}]}`:                                                               false,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("pairs") != "a_idr,b_idr" {
+				t.Errorf("permintaan %s", r.URL)
+			}
+			io.WriteString(w, body)
+		}))
+		f, err := NewAgent(srv.URL).Forecast(context.Background(), []string{"a_idr", "b_idr"})
+		srv.Close()
+		if (err == nil) != ok || (len(f.Coins) == 1) != ok {
+			t.Errorf("%s: %+v %v", body, f, err)
+		}
+	}
+}
+
 func TestMonitor(t *testing.T) {
 	approved, down := false, false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

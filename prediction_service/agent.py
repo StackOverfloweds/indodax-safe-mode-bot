@@ -73,19 +73,19 @@ def observe(c):
 class Market:
     """Candle beberapa koin pada satu garis waktu. ok[t, k] = keputusan di t sudah diketahui akibatnya."""
 
-    def __init__(self, coins):
+    def __init__(self, coins, step=STEP):
         self.pairs = sorted(coins)
         start = min(c[0, 0] for c in coins.values())
-        n = int((max(c[-1, 0] for c in coins.values()) - start) // STEP) + 1
+        n = int((max(c[-1, 0] for c in coins.values()) - start) // step) + 1
         k = len(coins)
-        self.time = start + np.arange(n) * STEP
+        self.time = start + np.arange(n) * step
         self.x = np.zeros((n, k, len(NAMES)), np.float32)
         self.seen = np.zeros((n, k), bool)  # keadaan lengkap, boleh memutuskan
         self.px = np.full((n, k, 4), np.nan)  # open, high, low, close
         self.atr = np.full((n, k), np.nan)
         for j, p in enumerate(self.pairs):
             c = coins[p]
-            i = ((c[:, 0] - start) // STEP).astype(int)
+            i = ((c[:, 0] - start) // step).astype(int)
             x = observe(c)
             fine = np.isfinite(x).all(1)
             self.x[i[fine], j] = x[fine]
@@ -102,11 +102,11 @@ class Market:
         self.ok[:-2] &= have[1:-1] & have[2:]
 
 
-def load(folder, pairs=None):
+def load(folder, pairs=None, minutes=240):
     coins = {}
     d = os.path.join(folder, "candles")
     for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
-        name = f.removesuffix("_240.csv")
+        name = f.removesuffix(f"_{minutes}.csv")
         if name == f or (pairs and name not in pairs):
             continue
         with open(os.path.join(d, f), newline="") as h:

@@ -87,6 +87,19 @@ func run() error {
 		ecfg.Advisor = advisor.New(cfg.DLURL)
 		log.Printf("prediksi deep learning dari %s, mengatur ukuran posisi: %t", cfg.DLURL, cfg.DLSizing)
 	}
+	rl := cfg.RLMode
+	if cfg.DLURL == "" || cfg.Timeframe != 240 {
+		rl = "off"
+	}
+	agent := advisor.NewAgent(cfg.DLURL)
+	if rl != "off" {
+		ecfg.Agent, ecfg.AgentDecides = agent, rl == "decide"
+		if cfg.ScanMode == "off" {
+			log.Print("PERHATIAN: SCAN_COINS=off, agen tidak mendapat candle baru untuk belajar")
+		}
+	}
+	report := advisor.NewMonitor(rl, cfg.DryRun, agent)
+	log.Printf("agen reinforcement learning: %s", rl)
 	scanner := scan.New(scan.Config{Mode: cfg.ScanMode, Dir: cfg.DataDir, Timeframe: cfg.Timeframe, StopATR: cfg.StopATR,
 		MinVolume: cfg.ScanVolume, Core: cfg.Pairs}, market)
 	ecfg.Candidates = scanner.Candidates
@@ -108,7 +121,7 @@ func run() error {
 	if cfg.APIToken == "" {
 		log.Print("API dashboard nonaktif karena API_TOKEN kosong")
 	} else {
-		done, err := api.Serve(ctx, cfg.APIAddr, api.Handler(eng, acct.Snapshot, scanner.Result, cfg.APIToken, cfg.CORSOrigins))
+		done, err := api.Serve(ctx, cfg.APIAddr, api.Handler(eng, acct.Snapshot, scanner.Result, report.Status, cfg.APIToken, cfg.CORSOrigins))
 		if err != nil {
 			return err
 		}
@@ -117,6 +130,7 @@ func run() error {
 	}
 	go acct.Run(ctx)
 	go scanner.Run(ctx)
+	go report.Run(ctx)
 	eng.Run(ctx)
 	log.Print("bot berhenti dengan rapi")
 	return nil

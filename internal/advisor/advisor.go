@@ -1,7 +1,7 @@
 // Package advisor meminta prediksi dari layanan deep learning (prediction_service).
 //
-// Prediksi hanya boleh mengecilkan pembelian. Layanan yang mati atau salah tidak pernah
-// memengaruhi stop loss maupun exit.
+// Prediksi hanya boleh mengecilkan pembelian. Agen boleh memutuskan kapan membeli dan menjual,
+// tetapi stop loss, ukuran posisi, dan batas rugi tetap ditentukan bot.
 package advisor
 
 import (
@@ -42,16 +42,20 @@ func New(baseURL string) *Client {
 	return &Client{url: strings.TrimRight(baseURL, "/") + "/v1/predict", http: &http.Client{Timeout: 5 * time.Second}}
 }
 
+func encode(cs []exchange.Candle) ([]byte, error) {
+	rows := make([][6]float64, len(cs))
+	for i, k := range cs {
+		rows[i] = [6]float64{float64(k.Time.Unix()), k.Open, k.High, k.Low, k.Close, k.Volume}
+	}
+	return json.Marshal(map[string]any{"candles": rows})
+}
+
 func (c *Client) Advise(ctx context.Context, cs []exchange.Candle) (Advice, error) {
 	if len(cs) < Candles {
 		return Advice{}, fmt.Errorf("butuh %d candle, ada %d", Candles, len(cs))
 	}
 	cs = cs[len(cs)-Candles:]
-	rows := make([][6]float64, len(cs))
-	for i, k := range cs {
-		rows[i] = [6]float64{float64(k.Time.Unix()), k.Open, k.High, k.Low, k.Close, k.Volume}
-	}
-	body, err := json.Marshal(map[string]any{"candles": rows})
+	body, err := encode(cs)
 	if err != nil {
 		return Advice{}, err
 	}

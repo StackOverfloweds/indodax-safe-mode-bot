@@ -1,15 +1,16 @@
-"""Server prediksi untuk bot. Jalankan: python app.py"""
+"""Server agen dan prediksi untuk bot. Jalankan: python app.py"""
 
 import logging
 import os
 import threading
 
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "4")  # belajar tidak boleh menghabiskan CPU bot
 import numpy as np
 from flask import Flask, jsonify, request
 
 import features as F
-import train
+from learner import Learner
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -30,8 +31,15 @@ def parse(body):
     return c
 
 
-def create_app(folder=os.path.join(HERE, "model")):
-    meta, models = train.load(folder)
+def create_app(folder=os.path.join(HERE, "model"), learner=None):
+    """Agen dan model prediksi berdiri sendiri; layanan berjalan bila salah satunya ada."""
+    meta, models = {}, []
+    if os.path.exists(os.path.join(folder, "meta.json")):
+        import train  # TensorFlow hanya dimuat bila modelnya ada
+
+        meta, models = train.load(folder)
+    if not models and learner is None:
+        raise SystemExit("belum ada model; jalankan: make train-rl")
     lock = threading.Lock()  # satu prediksi pada satu waktu
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = 2 << 20
@@ -47,10 +55,28 @@ def create_app(folder=os.path.join(HERE, "model")):
 
     @app.get("/health")
     def health():
-        return jsonify(status="ok", **meta)
+        return jsonify(status="ok", agent=learner is not None, **meta)
+
+    @app.get("/v1/agent")
+    def status():
+        if learner is None:
+            return jsonify(error="agen belum dilatih; jalankan: make train-rl"), 404
+        return jsonify(learner.status())
+
+    @app.post("/v1/decide")
+    def decide():
+        if learner is None:
+            return jsonify(error="agen belum dilatih; jalankan: make train-rl"), 404
+        try:
+            c = parse(request.get_json(silent=True))
+            return jsonify(learner.decide(c))
+        except ValueError as e:
+            return jsonify(error=str(e)), 400
 
     @app.post("/v1/predict")
     def handle():
+        if not models:
+            return jsonify(error="model prediksi belum dilatih"), 404
         try:
             c = parse(request.get_json(silent=True))
         except ValueError as e:
@@ -65,6 +91,12 @@ if __name__ == "__main__":
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     port = int(os.environ.get("DL_PORT", "8000"))
-    application = create_app()
+    folder = os.environ.get("MODEL_DIR") or os.path.join(HERE, "model")
+    brain = os.path.join(folder, "agent.npz")
+    agent = None
+    if os.path.exists(brain):
+        agent = Learner(brain, os.environ.get("DATA_DIR") or os.path.join(HERE, "..", "data"))
+        agent.start()
+    application = create_app(folder, agent)
     logging.info("layanan prediksi di http://127.0.0.1:%d", port)
     serve(application, host="127.0.0.1", port=port, threads=4)

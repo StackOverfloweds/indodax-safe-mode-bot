@@ -64,6 +64,10 @@ type Config struct {
 	Policy    risk.Policy
 	Advisor   Advisor // boleh nil
 	Sizing    bool    // saran Advisor boleh mengecilkan posisi
+	// Agent menilai koin di Pairs; boleh nil. AgentDecides: keputusannya dijalankan, di mode
+	// live hanya bila agen sudah lulus syarat.
+	Agent        Decider
+	AgentDecides bool
 	// Candidates menambah koin di luar Pairs yang sedang layak dibeli; boleh nil.
 	Candidates func() []string
 }
@@ -84,6 +88,8 @@ type Engine struct {
 	// Setelah layanan prediksi gagal, semua pair menunggu sampai adviseAt.
 	adviseAt   time.Time
 	adviseDown bool
+	agentAt    time.Time // sama, untuk agen
+	agentDown  bool
 	// moved menandai saldo berubah oleh order sehingga perlu dibaca ulang.
 	moved bool
 	// blockedUntil diisi selama bursa memblokir IP ini.
@@ -102,7 +108,10 @@ type Engine struct {
 // memory adalah data per pair yang tidak perlu disimpan.
 type memory struct {
 	candles   []exchange.Candle
-	signal    strategy.Signal
+	trend     strategy.Signal // penilaian strategi tren
+	signal    strategy.Signal // yang dijalankan: tren atau keputusan agen
+	by        string          // penentu signal
+	decision  *advisor.Decision
 	ticker    exchange.Ticker
 	rules     exchange.Rules
 	lastBid   float64
@@ -322,13 +331,20 @@ func (e *Engine) stepPair(ctx context.Context, pair string) error {
 	e.publish(bal)
 	e.moved = false
 
+	if p.Position == nil || tick.Bid > p.Position.Stop {
+		e.decide(ctx, pair) // stop loss tidak boleh menunggu jawaban agen
+	}
 	if pos := p.Position; pos != nil {
 		why := e.cfg.Policy.Exit(pos.Entry(), pos.Stop, tick.Bid, m.signal)
-		if why == risk.None && p.TrendOver {
+		if why == risk.None && p.TrendOver && m.by == byTrend {
 			why = risk.TrendExit
 		}
 		if why != risk.None {
-			e.trace("guard", pair, "Menjual: %s", reasonText[why])
+			text := reasonText[why]
+			if why == risk.TrendExit && m.by == byAgent {
+				text = "keputusan agen"
+			}
+			e.trace("guard", pair, "Menjual: %s", text)
 			errs = append(errs, e.exit(ctx, pair, rules, tick.Bid, why), e.refreshBalance(ctx))
 			return errors.Join(errs...)
 		}
@@ -431,7 +447,8 @@ func (e *Engine) refreshSignal(ctx context.Context, pair string) error {
 	}
 	// Sinyal basi tidak boleh dipakai membeli maupun menjual.
 	if n := len(m.candles); n == 0 || e.now().Sub(m.candles[n-1].Time) > 4*tf {
-		m.signal = strategy.Signal{Action: strategy.Wait}
+		m.trend = strategy.Signal{Action: strategy.Wait}
+		m.signal = m.trend
 	}
 	return err
 }
@@ -456,9 +473,10 @@ func (e *Engine) addCandles(pair string, fresh []exchange.Candle) error {
 			p.TrendOver = true
 		}
 	}
-	m.signal = e.evaluate(m.candles)
+	m.trend = e.evaluate(m.candles)
+	m.signal, m.by = m.trend, byTrend
 	e.traceSignal(pair, added)
-	e.record("scan", pair, "candle baru dinilai: "+string(m.signal.Action))
+	e.record("scan", pair, "candle baru dinilai: "+string(m.trend.Action))
 	p.LastCandle = m.candles[len(m.candles)-1].Time
 	return e.save()
 }

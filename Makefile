@@ -5,7 +5,7 @@ DAYS ?= 365
 N ?= 50
 PY := prediction_service/.venv/bin/python
 
-.PHONY: help setup token setup-dl build start paper stop restart status logs data train backtest test
+.PHONY: help setup token setup-dl build start paper stop restart status logs data train train-rl backtest test
 
 help: ## Tampilkan daftar perintah
 	@awk -F ':.*## ' '/^[a-z-]+:.*## /{printf "  make %-10s %s\n", $$1, $$2}' Makefile
@@ -45,9 +45,13 @@ logs: ## Ikuti log bot (Ctrl+C untuk keluar; bot tetap berjalan)
 data: build ## Unduh atau perbarui candle sejak 2019 (pertama kali sekitar 2 menit)
 	@TRADING_PAIRS= TIMEFRAME_MINUTES=240 bin/backtest -from 2019-07-20 -download
 
-train: ## Latih model deep learning dari candle yang sudah diunduh
+train: ## Latih model prediksi gejolak dari candle yang sudah diunduh
 	@test -x $(PY) || { echo "Jalankan dulu: make setup-dl"; exit 1; }
 	@cd prediction_service && .venv/bin/python train.py
+
+train-rl: data ## Unduh candle lalu latih agen reinforcement learning (sekitar 5 menit)
+	@test -x $(PY) || { echo "Jalankan dulu: make setup-dl"; exit 1; }
+	@cd prediction_service && .venv/bin/python train_rl.py
 
 backtest: build ## Uji strategi pada data historis (DAYS=365)
 	@bin/backtest -days $(DAYS)

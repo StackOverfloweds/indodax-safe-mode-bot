@@ -86,9 +86,15 @@ func (e *Engine) Recommend(a account.Snapshot) Recommendation {
 		case out.Owned >= rule.MinNotional && s.Signal.Action == strategy.Sell:
 			out.Action, out.Amount = "sell", out.Owned
 			out.Reason = "Tren turun: harga tutup di bawah terendah 10 hari"
+			if s.Decider == byAgent {
+				out.Reason = "Agen menyarankan keluar"
+			}
 		case out.Owned >= rule.MinNotional:
 			out.Action, out.Stop = "hold", s.Signal.ExitLevel
 			out.Reason = "Jual bila candle tutup di bawah Rp" + price(s.Signal.ExitLevel)
+			if s.Decider == byAgent {
+				out.Stop, out.Reason = 0, "Agen memilih tetap memegang"
+			}
 		case s.Signal.Action == strategy.Buy && !rule.Tradable:
 			out.Reason = "Sinyal beli, tetapi pasar dihentikan bursa"
 		case s.Signal.Action == strategy.Buy && r.Fits > 0 && buys >= r.Fits:
@@ -99,12 +105,21 @@ func (e *Engine) Recommend(a account.Snapshot) Recommendation {
 				break
 			}
 			out.Action, out.Reason = "buy", "Harga menembus tertinggi 30 hari dan tren naik"
+			if s.Decider == byAgent {
+				out.Reason = "Agen memperkirakan memegang koin ini menguntungkan"
+			}
 			free -= out.Amount
 			buys++
 		default:
 			out.Reason = fmt.Sprintf("Perlu naik %s ke Rp%s", percent((level/s.Last-1)*100), price(level))
 			if s.Last > level {
 				out.Reason = "Di atas batas beli, menunggu candle tutup"
+			}
+			switch s.Decider {
+			case byAgent:
+				out.Reason = "Agen belum melihat keuntungan yang cukup"
+			case byPending:
+				out.Reason = "Menunggu keputusan agen"
 			}
 			now := s.Signal
 			now.Close = s.Ask // perkiraan seolah sinyal muncul pada harga sekarang

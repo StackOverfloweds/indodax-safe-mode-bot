@@ -55,7 +55,7 @@ halt() { # nama, label, batas detik
 
 start_dl() {
 	pid dl >/dev/null && return
-	[ -x "$DL_DIR/.venv/bin/python" ] && { [ -f "$DL_DIR/model/agent.npz" ] || [ -f "$DL_DIR/model/meta.json" ]; } || return 1
+	[ -x "$DL_DIR/.venv/bin/python" ] && { [ -f "$DL_DIR/model/agent.npz" ] || [ -f "$DL_DIR/model/forecast240.npz" ] || [ -f "$DL_DIR/model/meta.json" ]; } || return 1
 	rotate data/dl.log
 	DL_PORT=$DL_PORT launch dl data/dl.log "$ROOT/$DL_DIR/.venv/bin/python" "$dl_cmd"
 	for ((i = 0; i < 100; i++)); do

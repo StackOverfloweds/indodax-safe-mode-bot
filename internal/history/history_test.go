@@ -1,6 +1,7 @@
 package history
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"testing"
@@ -41,6 +42,22 @@ func TestLoadUsesCache(t *testing.T) {
 	}
 	if c, _ := Load(ctx, src, dir, "btc_idr", 60, from.Add(-500*time.Hour)); len(c) < 1498 {
 		t.Errorf("rentang lebih awal hanya %d candle", len(c))
+	}
+	// Candle baru ditambahkan di akhir file; baris yang terpotong diunduh lagi.
+	path := Path(dir, "btc_idr", 60)
+	full, _ := os.ReadFile(path)
+	lines := bytes.SplitAfter(full, []byte("\n"))
+	for name, cut := range map[string][]byte{
+		"tiga candle hilang": bytes.Join(lines[:len(lines)-4], nil),
+		"baris terpotong":    full[:len(full)-9],
+		"baris ganda":        append(bytes.Clone(full), lines[len(lines)-2]...),
+	} {
+		os.WriteFile(path, cut, 0o600)
+		c, err := Load(ctx, src, dir, "btc_idr", 60, from)
+		now, _ := os.ReadFile(path)
+		if err != nil || len(c) != len(a) || c[len(c)-1] != a[len(a)-1] || (name != "baris ganda" && !bytes.Equal(now, full)) {
+			t.Errorf("%s: %d candle, %v", name, len(c), err)
+		}
 	}
 	os.WriteFile(Path(dir, "btc_idr", 60), []byte("since,1\n1,2,3\n"), 0o600)
 	if _, err := Load(ctx, src, dir, "btc_idr", 60, from); err == nil {

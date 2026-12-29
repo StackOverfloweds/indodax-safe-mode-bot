@@ -116,6 +116,17 @@ make restart
 - Pada 2025-2026 agen menghasilkan +7,7% dibanding +2,0% dari strategi tren, tetapi penurunan
   terdalamnya 14,8% dibanding 6,9%. Belum terbukti lebih baik.
 
+### Peringkat peluang koin
+
+`make train-forecast` menambah perkiraan peluang untung, datar, dan rugi setiap koin untuk 15 menit
+sampai 30 hari ke depan. Setiap perkiraan dinilai setelah waktunya lewat, lalu dipelajari.
+
+- Bila jatah koin terbatas, koin utama dengan peluang 1 hari tertinggi dibeli lebih dulu.
+- Peringkat tidak pernah memicu beli atau jual.
+- **Yang bisa diperkirakan terutama besar gerakannya. Arahnya hampir tidak lebih baik dari tebakan**, dan
+  perkiraan 7 serta 30 hari tidak terbukti sama sekali. Rapornya ada di
+  [prediction_service](prediction_service/README.md#peringkat-peluang).
+
 Model prediksi gejolak (`make train`) tetap tersedia sebagai informasi tambahan.
 
 ## Dashboard

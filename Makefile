@@ -5,10 +5,10 @@ DAYS ?= 365
 N ?= 50
 PY := prediction_service/.venv/bin/python
 
-.PHONY: help setup token setup-dl build start paper stop restart status logs data train train-rl backtest test
+.PHONY: help setup token setup-dl build start paper stop restart status logs data data-15 train train-rl train-forecast backtest test
 
 help: ## Tampilkan daftar perintah
-	@awk -F ':.*## ' '/^[a-z-]+:.*## /{printf "  make %-10s %s\n", $$1, $$2}' Makefile
+	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## /{printf "  make %-15s %s\n", $$1, $$2}' Makefile
 
 setup: build ## Siapkan bot: buat .env bila belum ada, lalu build
 	@scripts/service.sh env
@@ -45,13 +45,20 @@ logs: ## Ikuti log bot (Ctrl+C untuk keluar; bot tetap berjalan)
 data: build ## Unduh atau perbarui candle sejak 2019 (pertama kali sekitar 2 menit)
 	@TRADING_PAIRS= TIMEFRAME_MINUTES=240 bin/backtest -from 2019-07-20 -download
 
+data-15: build ## Unduh atau perbarui candle 15 menit sejak 2025 (pertama kali sekitar 12 menit)
+	@TRADING_PAIRS= TIMEFRAME_MINUTES=15 bin/backtest -from 2025-01-01 -download
+
 train: ## Latih model prediksi gejolak dari candle yang sudah diunduh
 	@test -x $(PY) || { echo "Jalankan dulu: make setup-dl"; exit 1; }
 	@cd prediction_service && .venv/bin/python train.py
 
 train-rl: data ## Unduh candle lalu latih agen reinforcement learning (sekitar 5 menit)
 	@test -x $(PY) || { echo "Jalankan dulu: make setup-dl"; exit 1; }
-	@cd prediction_service && .venv/bin/python train_rl.py
+	@cd prediction_service && .venv/bin/python train_rl.py --only agent
+
+train-forecast: data data-15 ## Unduh candle lalu latih peringkat peluang koin (pertama kali sekitar 15 menit)
+	@test -x $(PY) || { echo "Jalankan dulu: make setup-dl"; exit 1; }
+	@cd prediction_service && .venv/bin/python train_rl.py --only forecast
 
 backtest: build ## Uji strategi pada data historis (DAYS=365)
 	@bin/backtest -days $(DAYS)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -45,8 +46,8 @@ func (m *market) Candles(context.Context, string, int, int) ([]exchange.Candle, 
 	}
 	return cs, nil
 }
-func (m *market) Rules(context.Context, string) (exchange.Rules, error) {
-	return exchange.Rules{Pair: pair, PriceTick: 1, QtyStep: 1e-8, MinNotional: 10000, MinQty: 1e-6,
+func (m *market) Rules(_ context.Context, name string) (exchange.Rules, error) {
+	return exchange.Rules{Pair: name, PriceTick: 1, QtyStep: 1e-8, MinNotional: 10000, MinQty: 1e-6,
 		MakerFee: 0.001, TakerFee: 0.002, SellTax: 0.0021, Tradable: true}, nil
 }
 
@@ -615,6 +616,26 @@ func TestCandidateIsBoughtAndSlotsLimited(t *testing.T) {
 	ps := r.e.Status().Pairs
 	if len(ps) != 2 || ps[0].Pair != pair || ps[0].Position == nil || !strings.Contains(ps[1].Note, "sudah memegang 1 koin") {
 		t.Errorf("%+v", ps)
+	}
+}
+
+// Jatah yang terbatas dipakai koin dengan peluang tertinggi, dan saran untuk akun sama.
+func TestOrderDecidesWhoGetsTheSlot(t *testing.T) {
+	r := newRig(t)
+	r.e.cfg.Pairs = []string{pair, "eth_idr"}
+	r.e.cfg.Order = func(ps []string) []string {
+		out := slices.Clone(ps)
+		slices.Reverse(out)
+		return out
+	}
+	r.e.Step(context.Background())
+	ps := r.e.Status().Pairs
+	if len(ps) != 2 || ps[0].Pair != pair || ps[0].Position != nil || ps[1].Position == nil {
+		t.Errorf("%+v", ps)
+	}
+	items := r.e.Recommend(wallet(1_000_000, 0)).Items
+	if len(items) != 2 || items[0].Pair != pair || items[0].Action != "wait" || items[1].Action != "buy" {
+		t.Errorf("%+v", items)
 	}
 }
 

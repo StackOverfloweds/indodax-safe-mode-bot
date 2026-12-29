@@ -70,6 +70,9 @@ type Config struct {
 	AgentDecides bool
 	// Candidates menambah koin di luar Pairs yang sedang layak dibeli; boleh nil.
 	Candidates func() []string
+	// Order mengurutkan koin dari peluang tertinggi, agar jatah yang terbatas dipakai koin
+	// terbaik lebih dulu; boleh nil. Harus aman dipanggil dari goroutine lain.
+	Order func(pairs []string) []string
 }
 
 type Engine struct {
@@ -155,7 +158,7 @@ func (e *Engine) Step(ctx context.Context) {
 	start := time.Now()
 	failed := 0
 	e.selectPairs()
-	for _, pair := range e.pairs {
+	for _, pair := range e.order(e.pairs) {
 		c, cancel := context.WithTimeout(ctx, stepTimeout)
 		err := e.stepPair(c, pair)
 		cancel()
@@ -166,6 +169,13 @@ func (e *Engine) Step(ctx context.Context) {
 	}
 	e.trackEquity()
 	e.finishCycle(time.Since(start), failed)
+}
+
+func (e *Engine) order(pairs []string) []string {
+	if e.cfg.Order == nil {
+		return pairs
+	}
+	return e.cfg.Order(pairs)
 }
 
 // selectPairs menyusun koin yang diperiksa siklus ini. Koin yang masih punya posisi atau

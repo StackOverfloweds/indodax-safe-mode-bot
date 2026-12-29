@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Indodax Safe Mode Bot API
-  version: 1.6.0
+  version: 1.7.0
   description: Dipakai dashboard. Semua waktu berformat RFC 3339 kecuali disebutkan lain; semua nilai uang dalam IDR.
 servers:
   - url: http://127.0.0.1:8080
@@ -135,6 +135,17 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Agent" }
         "401": { $ref: "#/components/responses/Error" }
+  /api/v1/outlook:
+    get:
+      operationId: getOutlook
+      description: Peringkat koin menurut perkiraan peluang untungnya. Hanya menentukan urutan beli koin utama; tidak pernah memicu beli atau jual.
+      responses:
+        "200":
+          description: Peringkat terakhir
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OutlookBoard" }
+        "401": { $ref: "#/components/responses/Error" }
   /api/v1/scan:
     get:
       operationId: getScan
@@ -229,6 +240,54 @@ components:
           type: array
           description: IDR dulu, lalu menurut nilai
           items: { $ref: "#/components/schemas/AccountAsset" }
+    OutlookBoard:
+      type: object
+      required: [enabled, updated_at, error, cost, lessons, horizons, coins]
+      properties:
+        enabled: { type: boolean }
+        updated_at: { type: string, format: date-time, description: Tahun 1 bila layanan belum pernah menjawab }
+        error: { type: string }
+        cost: { type: number, description: Persen biaya beli dan jual yang harus dilampaui agar disebut untung }
+        lessons: { type: integer }
+        horizons:
+          type: array
+          description: Rapor tiap jangka waktu
+          items: { $ref: "#/components/schemas/Record" }
+        coins:
+          type: array
+          description: Dari skor tertinggi
+          items: { $ref: "#/components/schemas/OutlookCoin" }
+    OutlookCoin:
+      type: object
+      required: [pair, core, score, outlook]
+      properties:
+        pair: { type: string }
+        core: { type: boolean, description: Koin utama }
+        score: { type: number, nullable: true, description: Peluang untung dikurangi peluang rugi dalam 1 hari }
+        outlook:
+          type: array
+          description: Dari jangka waktu terpendek
+          items: { $ref: "#/components/schemas/Chance" }
+    Chance:
+      type: object
+      required: [horizon, gain, flat, loss, trust]
+      properties:
+        horizon: { type: string }
+        gain: { type: number, description: Peluang naik melebihi biaya }
+        flat: { type: number, description: Peluang bergerak lebih kecil dari biaya }
+        loss: { type: number, description: Peluang turun melebihi biaya }
+        trust: { type: number, description: "0 = hanya rata-rata kejadian, 1 = sepenuhnya perkiraan model" }
+    Record:
+      type: object
+      required: [horizon, samples, skill, direction, said, happened, proven]
+      properties:
+        horizon: { type: string }
+        samples: { type: integer }
+        skill: { type: number, description: Persen lebih baik dari menebak rata-rata; negatif berarti lebih buruk }
+        direction: { type: number, description: "Kemampuan membedakan naik dan turun; 0.5 = tebakan acak" }
+        said: { type: number, description: "Sepersepuluh peluang untung tertinggi: rata-rata yang diucapkan, persen" }
+        happened: { type: number, description: Yang benar-benar terjadi pada kelompok itu dalam persen }
+        proven: { type: boolean }
     Scan:
       type: object
       required: [mode, total, scanned, updated_at, coins]

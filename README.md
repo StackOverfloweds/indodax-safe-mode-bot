@@ -33,8 +33,8 @@ membacanya tiap menit; selama simulasi tidak ada order yang dikirim. Pakai key
 
 Memasang order dengan uang sungguhan. Selain `DRY_RUN=false`, isi `API_KEY`, `API_SECRET`, dan
 `LIVE_CONFIRM=SAYA_PAHAM_RISIKONYA`. Tanpa konfirmasi itu bot menolak berjalan. Jangan aktifkan
-izin withdraw pada API key. Mode live masih memakai API lama (`/tapi`), sehingga key Trade API v2 belum
-bisa dipakai di sini.
+izin withdraw pada API key. Key-nya dari
+[Trade API v2](https://indodax.com/trade_api) dengan izin Reading dan Spot Trading; key API lama tidak berlaku.
 
 Semua pengaturan dijelaskan di [.env.example](.env.example).
 

@@ -3,9 +3,6 @@ package indodax
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha512"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,21 +27,12 @@ const (
 	rulesTTL     = 10 * time.Minute
 	rulesRetry   = 30 * time.Second
 	rulesMaxAge  = 24 * time.Hour
-	// API privat dibatasi 20 order per detik; pelanggaran memblokir 5 detik.
-	privateGap   = 100 * time.Millisecond
-	privateBlock = 6 * time.Second
 )
 
-// Client memenuhi exchange.Exchange. Tanpa API key, hanya data publik yang bisa dipakai.
+// Client membaca data pasar publik. Tidak memegang API key dan tidak bisa mengirim order.
 type Client struct {
-	publicURL, tapiURL string
-	key, secret        string
-	http               *http.Client
-
-	// mu membuat request privat berurutan: nonce harus tiba dalam urutan naik.
-	mu       sync.Mutex
-	nonce    int64
-	nextPost time.Time
+	publicURL string
+	http      *http.Client
 
 	// SellTax ditambahkan ke Rules karena API tidak melaporkan pajak (pecahan nilai jual).
 	SellTax float64
@@ -68,15 +56,14 @@ type cachedRules struct {
 	at    time.Time
 }
 
-var _ exchange.Exchange = (*Client)(nil)
+var _ exchange.MarketData = (*Client)(nil)
 
-func New(publicURL, tapiURL, key, secret string) *Client {
+func New(publicURL string) *Client {
 	return &Client{
-		publicURL: strings.TrimRight(publicURL, "/"), tapiURL: tapiURL,
-		key: key, secret: secret,
-		http:  &http.Client{Timeout: 10 * time.Second},
-		rules: map[string]cachedRules{},
-		Gate:  ratelimit.New(""),
+		publicURL: strings.TrimRight(publicURL, "/"),
+		http:      &http.Client{Timeout: 10 * time.Second},
+		rules:     map[string]cachedRules{},
+		Gate:      ratelimit.New(""),
 	}
 }
 
@@ -342,224 +329,4 @@ func (c *Client) fetchRules(ctx context.Context) error {
 		}
 	}
 	return nil
-}
-
-// post mengirim request privat. Body respons tidak pernah dimasukkan ke error
-// karena bisa memuat data akun.
-func (c *Client) post(ctx context.Context, method string, params url.Values, out any) error {
-	if c.key == "" || c.secret == "" {
-		return errors.New("API key/secret belum diisi")
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if d := time.Until(c.nextPost); d > 0 {
-		t := time.NewTimer(d)
-		defer t.Stop()
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("%s: %w", method, ctx.Err())
-		case <-t.C:
-		}
-	}
-	c.nextPost = time.Now().Add(privateGap)
-	c.nonce = max(c.nonce+1, time.Now().UnixMilli())
-
-	form := url.Values{}
-	for k, v := range params {
-		form[k] = v
-	}
-	form.Set("method", method)
-	form.Set("nonce", strconv.FormatInt(c.nonce, 10))
-	payload := form.Encode()
-	mac := hmac.New(sha512.New, []byte(c.secret))
-	mac.Write([]byte(payload))
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.tapiURL, strings.NewReader(payload))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Key", c.key)
-	req.Header.Set("Sign", hex.EncodeToString(mac.Sum(nil)))
-	// Tanpa GetBody, transport tidak bisa mengirim ulang order secara diam-diam.
-	req.GetBody = nil
-
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return fmt.Errorf("%s: %w", method, err)
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
-	if err != nil {
-		return fmt.Errorf("%s: %w", method, err)
-	}
-	if resp.StatusCode == http.StatusTooManyRequests {
-		c.nextPost = time.Now().Add(min(retryAfter(resp, privateBlock), time.Minute))
-	}
-	if resp.StatusCode >= 500 {
-		return fmt.Errorf("%s: HTTP %d", method, resp.StatusCode)
-	}
-	var r struct {
-		Success *int            `json:"success"`
-		Return  json.RawMessage `json:"return"`
-		Error   string          `json:"error"`
-		Code    string          `json:"error_code"`
-	}
-	if err := json.Unmarshal(body, &r); err != nil || r.Success == nil {
-		return fmt.Errorf("%s: respons tidak dikenali (HTTP %d)", method, resp.StatusCode)
-	}
-	if *r.Success != 1 {
-		return &exchange.APIError{Code: r.Code, Message: r.Error}
-	}
-	if out == nil {
-		return nil
-	}
-	if err := json.Unmarshal(r.Return, out); err != nil {
-		return fmt.Errorf("%s: %w", method, err)
-	}
-	return nil
-}
-
-func (c *Client) Balances(ctx context.Context) (map[string]exchange.Balance, error) {
-	var r struct {
-		Balance map[string]number `json:"balance"`
-		Hold    map[string]number `json:"balance_hold"`
-	}
-	if err := c.post(ctx, "getInfo", nil, &r); err != nil {
-		return nil, err
-	}
-	// Data yang hilang tidak boleh terbaca sebagai saldo nol.
-	if _, ok := r.Balance["idr"]; !ok || r.Hold == nil {
-		return nil, errors.New("getInfo: data saldo tidak lengkap")
-	}
-	out := make(map[string]exchange.Balance, len(r.Balance))
-	for cur, free := range r.Balance {
-		out[cur] = exchange.Balance{Free: float64(free), Held: float64(r.Hold[cur])}
-	}
-	return out, nil
-}
-
-func (c *Client) Place(ctx context.Context, q exchange.OrderRequest) (string, error) {
-	rules, err := c.Rules(ctx, q.Pair)
-	if err != nil {
-		return "", fmt.Errorf("%w: aturan pair: %v", exchange.ErrInvalidOrder, err)
-	}
-	if err := rules.Validate(q); err != nil {
-		return "", err
-	}
-	p := url.Values{
-		"pair": {q.Pair}, "type": {string(q.Side)}, "order_type": {string(q.Type)},
-		"client_order_id":     {q.ClientID},
-		exchange.Coin(q.Pair): {exchange.FormatStep(q.Qty, rules.QtyStep)},
-	}
-	if q.Type == exchange.Limit {
-		p.Set("price", exchange.FormatStep(q.Price, rules.PriceTick))
-	}
-	var r struct {
-		OrderID json.Number `json:"order_id"`
-	}
-	if err := c.post(ctx, "trade", p, &r); err != nil {
-		var api *exchange.APIError
-		if errors.As(err, &api) && strings.Contains(strings.ToLower(api.Message), "already exists") {
-			return "", fmt.Errorf("%w: %s", exchange.ErrDuplicateID, q.ClientID)
-		}
-		return "", err
-	}
-	return r.OrderID.String(), nil
-}
-
-func (c *Client) OrderByClientID(ctx context.Context, pair, clientID string) (exchange.Order, error) {
-	var r struct {
-		Order map[string]any `json:"order"`
-	}
-	if err := c.post(ctx, "getOrderByClientOrderId", url.Values{"client_order_id": {clientID}}, &r); err != nil {
-		return exchange.Order{}, err
-	}
-	o, err := parseOrder(pair, r.Order)
-	if err == nil && o.ClientID != clientID {
-		err = fmt.Errorf("bursa mengembalikan order lain untuk %s", clientID)
-	}
-	return o, err
-}
-
-func (c *Client) OpenOrders(ctx context.Context, pair string) ([]exchange.Order, error) {
-	var r struct {
-		Orders *[]map[string]any `json:"orders"`
-	}
-	if err := c.post(ctx, "openOrders", url.Values{"pair": {pair}}, &r); err != nil {
-		return nil, err
-	}
-	if r.Orders == nil {
-		return nil, errors.New("openOrders: daftar order tidak ada")
-	}
-	out := make([]exchange.Order, 0, len(*r.Orders))
-	for _, m := range *r.Orders {
-		m["status"] = string(exchange.Open)
-		o, err := parseOrder(pair, m)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, o)
-	}
-	return out, nil
-}
-
-func (c *Client) Cancel(ctx context.Context, _, clientID string) error {
-	return c.post(ctx, "cancelByClientOrderId", url.Values{"client_order_id": {clientID}}, nil)
-}
-
-// parseOrder menerima jumlah order dalam koin (order_btc) maupun rupiah (order_rp/order_idr).
-func parseOrder(pair string, m map[string]any) (exchange.Order, error) {
-	str := func(k string) string {
-		switch v := m[k].(type) {
-		case string:
-			return v
-		case float64:
-			return strconv.FormatFloat(v, 'f', -1, 64)
-		}
-		return ""
-	}
-	num := func(keys ...string) (float64, bool) {
-		for _, k := range keys {
-			if f, err := strconv.ParseFloat(str(k), 64); err == nil && f >= 0 && f-f == 0 {
-				return f, true
-			}
-		}
-		return 0, false
-	}
-	o := exchange.Order{ID: str("order_id"), ClientID: str("client_order_id"), Pair: pair,
-		Side: exchange.Side(str("type")), Status: exchange.Status(str("status"))}
-	o.Price, _ = num("price")
-	fail := func(what string) (exchange.Order, error) {
-		return exchange.Order{}, fmt.Errorf("order %s: %s tidak dikenali", o.ID, what)
-	}
-	if o.Side != exchange.Buy && o.Side != exchange.Sell {
-		return fail("side")
-	}
-	switch o.Status {
-	case exchange.Open, exchange.Filled, exchange.Cancelled:
-	default:
-		return fail("status")
-	}
-	coin := exchange.Coin(pair)
-	if total, ok := num("order_" + coin); ok {
-		remain, ok := num("remain_" + coin)
-		if !ok || remain > total {
-			return fail("sisa order")
-		}
-		o.Qty, o.FilledQty = total, total-remain
-		return o, nil
-	}
-	total, ok1 := num("order_rp", "order_idr")
-	remain, ok2 := num("remain_rp", "remain_idr")
-	if !ok1 || !ok2 || remain > total || o.Price <= 0 {
-		return fail("jumlah order")
-	}
-	spent := total - remain
-	// refund_idr pada order yang batal adalah pengembalian sisa, bukan bagian yang terisi.
-	if refund, ok := num("refund_idr"); ok && o.Status == exchange.Filled {
-		spent = max(0, spent-refund)
-	}
-	o.Qty, o.FilledQty = total/o.Price, spent/o.Price
-	return o, nil
 }

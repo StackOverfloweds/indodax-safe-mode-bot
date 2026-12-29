@@ -53,7 +53,7 @@ func main() {
 		log.Fatalf("konfigurasi: %v", err)
 	}
 	// Tanpa API key: hanya data publik yang bisa diakses.
-	md := indodax.New(cfg.PublicURL, cfg.TapiURL, "", "")
+	md := indodax.New(cfg.PublicURL)
 	md.Gate = ratelimit.New(filepath.Join(cfg.DataDir, "ratelimit"))
 	md.SellTax = cfg.SellTaxPct / 100
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)

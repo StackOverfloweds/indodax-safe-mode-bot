@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"math"
 	"testing"
 	"time"
@@ -32,6 +33,26 @@ func TestRecommendMatchesEngine(t *testing.T) {
 	}
 	if got.Capital != 1_000_000 || got.Fits != 1 || got.MinCapital != 20_000 {
 		t.Errorf("%+v", got)
+	}
+}
+
+// Pembagian mengikuti nominal, dan totalnya tidak pernah melebihi nominal itu.
+func TestRecommendSplitsAmount(t *testing.T) {
+	r := newRig(t)
+	r.e.cfg.Pairs = []string{pair, "eth_idr", "xrp_idr"}
+	r.e.cfg.Policy.MaxPositions, r.e.cfg.Policy.MinModal = 3, 50_000
+	r.e.Step(context.Background())
+	for idr, want := range map[float64]int{40_000: 0, 50_000: 1, 120_000: 2, 900_000: 3} {
+		buys, total := 0, 0.0
+		for _, it := range r.e.Recommend(wallet(idr, 0)).Items {
+			if it.Action == "buy" {
+				buys++
+				total += it.Amount
+			}
+		}
+		if buys != want || total > idr {
+			t.Errorf("Rp%.0f: %d koin senilai %.0f, mau %d koin", idr, buys, total, want)
+		}
 	}
 }
 

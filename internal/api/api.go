@@ -29,6 +29,7 @@ const (
 	defaultTrades = 100
 	maxTrades     = 1000
 	maxPoints     = 1000
+	maxAmount     = 1_000_000_000_000 // rupiah
 )
 
 // Bot adalah bagian engine yang dibutuhkan API.
@@ -139,8 +140,18 @@ func Handler(bot Bot, acct func() account.Snapshot, coins func() scan.Result, ag
 	private.HandleFunc("GET /api/v1/scan", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, http.StatusOK, coins())
 	})
-	private.HandleFunc("GET /api/v1/recommendation", func(w http.ResponseWriter, _ *http.Request) {
-		reply(w, http.StatusOK, bot.Recommend(acct()))
+	private.HandleFunc("GET /api/v1/recommendation", func(w http.ResponseWriter, r *http.Request) {
+		a := acct()
+		if v := r.URL.Query().Get("amount"); v != "" {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil || n < 1 || n > maxAmount {
+				fail(w, http.StatusBadRequest, "amount harus bilangan bulat rupiah, 1 sampai "+strconv.Itoa(maxAmount))
+				return
+			}
+			// Uang baru: koin yang sudah dimiliki tidak ikut dihitung.
+			a = account.Snapshot{State: account.OK, UpdatedAt: time.Now(), Assets: []account.Asset{{Asset: "idr", Free: float64(n), Price: 1}}}
+		}
+		reply(w, http.StatusOK, bot.Recommend(a))
 	})
 	private.HandleFunc("GET /api/v1/mode", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, http.StatusOK, modes.Info())

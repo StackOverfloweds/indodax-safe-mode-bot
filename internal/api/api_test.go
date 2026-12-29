@@ -49,7 +49,11 @@ func (b *fakeBot) Events() []engine.Event {
 }
 func (b *fakeBot) Trace(after int64) engine.Trace { return engine.Trace{Last: after} }
 func (b *fakeBot) Recommend(a account.Snapshot) engine.Recommendation {
-	return engine.Recommendation{State: a.State}
+	r := engine.Recommendation{State: a.State}
+	for _, x := range a.Assets {
+		r.Capital += x.Free
+	}
+	return r
 }
 func (b *fakeBot) Equity() []store.EquityPoint { return nil }
 
@@ -212,6 +216,20 @@ func (f *fakeModes) Change(_ context.Context, to, confirm string) error {
 	}
 	f.to, f.confirm = to, confirm
 	return nil
+}
+
+func TestRecommendForAmount(t *testing.T) {
+	h := Handler(&fakeBot{}, account.Fixed(account.Off).Snapshot, noScan, noAgent, noRank, &fakeModes{}, token, nil)
+	for q, want := range map[string]string{"": `"capital":0`, "?amount=200000": `"capital":200000`} {
+		if w := call(t, h, "GET", "/api/v1/recommendation"+q, auth); w.Code != 200 || !strings.Contains(w.Body.String(), want) {
+			t.Errorf("%q: %d %s", q, w.Code, w.Body)
+		}
+	}
+	for _, v := range []string{"0", "-5", "1.5", "NaN", "abc", "1000000000001", "99999999999999999999"} {
+		if w := call(t, h, "GET", "/api/v1/recommendation?amount="+v, auth); w.Code != 400 {
+			t.Errorf("%s: %d", v, w.Code)
+		}
+	}
 }
 
 func TestChangeMode(t *testing.T) {

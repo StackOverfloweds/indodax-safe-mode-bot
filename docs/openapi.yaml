@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Indodax Safe Mode Bot API
-  version: 1.8.0
+  version: 1.9.0
   description: Dipakai dashboard. Semua waktu berformat RFC 3339 kecuali disebutkan lain; semua nilai uang dalam IDR.
 servers:
   - url: http://127.0.0.1:8080
@@ -161,12 +161,18 @@ paths:
     get:
       operationId: getRecommendation
       description: Saran per koin untuk rupiah di akun Indodax, dengan perhitungan yang sama seperti mode live. Tidak pernah mengirim order.
+      parameters:
+        - name: amount
+          in: query
+          description: Rupiah yang ingin dibagi, menggantikan saldo akun. Koin yang sudah dimiliki tidak dihitung
+          schema: { type: integer, minimum: 1, maximum: 1000000000000 }
       responses:
         "200":
           description: Saran terbaru
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Recommendation" }
+        "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
   /api/v1/mode:
     get:

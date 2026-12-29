@@ -1,0 +1,630 @@
+openapi: 3.0.3
+info:
+  title: Indodax Safe Mode Bot API
+  version: 1.9.0
+  description: Dipakai dashboard. Semua waktu berformat RFC 3339 kecuali disebutkan lain; semua nilai uang dalam IDR.
+servers:
+  - url: http://127.0.0.1:8080
+security:
+  - token: []
+paths:
+  /api/v1/health:
+    get:
+      operationId: getHealth
+      security: []
+      responses:
+        "200":
+          description: Bot berjalan
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string }
+  /api/v1/status:
+    get:
+      operationId: getStatus
+      responses:
+        "200":
+          description: Keadaan bot
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Status" }
+        "401": { $ref: "#/components/responses/Error" }
+  /api/v1/candles:
+    get:
+      operationId: getCandles
+      parameters:
+        - { name: pair, in: query, required: true, schema: { type: string }, example: btc_idr }
+      responses:
+        "200":
+          description: Candle yang sudah tutup, terlama lebih dulu
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Candle" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/trades:
+    get:
+      operationId: getTrades
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 100 } }
+      responses:
+        "200":
+          description: Ringkasan seluruh riwayat dan trade terbaru
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TradeList" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+  /api/v1/ticks:
+    get:
+      operationId: getTicks
+      parameters:
+        - { name: pair, in: query, required: true, schema: { type: string }, example: btc_idr }
+      responses:
+        "200":
+          description: Harga yang dibaca bot sekitar satu jam terakhir, terlama lebih dulu
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Tick" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/events:
+    get:
+      operationId: getEvents
+      responses:
+        "200":
+          description: Kejadian sejak bot berjalan (maksimal 200), terbaru lebih dulu
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Event" }
+        "401": { $ref: "#/components/responses/Error" }
+  /api/v1/trace:
+    get:
+      operationId: getTrace
+      description: Langkah yang dikerjakan bot beberapa menit terakhir, terlama lebih dulu.
+      parameters:
+        - { name: after, in: query, description: Hanya langkah setelah nomor ini, schema: { type: integer, format: int64, minimum: 0, default: 0 } }
+      responses:
+        "200":
+          description: Langkah baru
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Trace" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+  /api/v1/equity:
+    get:
+      operationId: getEquity
+      responses:
+        "200":
+          description: Riwayat ekuitas hingga 90 hari (maksimal 1000 titik), terlama lebih dulu
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/EquityPoint" }
+        "401": { $ref: "#/components/responses/Error" }
+  /api/v1/account:
+    get:
+      operationId: getAccount
+      description: Saldo akun Indodax sungguhan selama bot simulasi. Dibaca tiap menit dan tidak dipakai untuk trading.
+      responses:
+        "200":
+          description: Hasil pembacaan terakhir
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        "401": { $ref: "#/components/responses/Error" }
+  /api/v1/agent:
+    get:
+      operationId: getAgent
+      description: Rapor agen reinforcement learning. Semua angka dari keputusan yang dibuat sebelum candle-nya dipelajari.
+      responses:
+        "200":
+          description: Rapor terakhir
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Agent" }
+        "401": { $ref: "#/components/responses/Error" }
+  /api/v1/outlook:
+    get:
+      operationId: getOutlook
+      description: Peringkat koin menurut perkiraan peluang untungnya. Hanya menentukan urutan beli koin utama; tidak pernah memicu beli atau jual.
+      responses:
+        "200":
+          description: Peringkat terakhir
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OutlookBoard" }
+        "401": { $ref: "#/components/responses/Error" }
+  /api/v1/scan:
+    get:
+      operationId: getScan
+      description: Penilaian semua koin rupiah dengan strategi bot. Pemindaian pertama butuh belasan menit.
+      responses:
+        "200":
+          description: Hasil terakhir
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Scan" }
+        "401": { $ref: "#/components/responses/Error" }
+  /api/v1/recommendation:
+    get:
+      operationId: getRecommendation
+      description: Saran per koin untuk rupiah di akun Indodax, dengan perhitungan yang sama seperti mode live. Tidak pernah mengirim order.
+      parameters:
+        - name: amount
+          in: query
+          description: Rupiah yang ingin dibagi, menggantikan saldo akun. Koin yang sudah dimiliki tidak dihitung
+          schema: { type: integer, minimum: 1, maximum: 1000000000000 }
+      responses:
+        "200":
+          description: Saran terbaru
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Recommendation" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+  /api/v1/mode:
+    get:
+      operationId: getMode
+      responses:
+        "200": { $ref: "#/components/responses/Mode" }
+        "401": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: changeMode
+      description: >-
+        Mengganti mode. Setelah diterima, API berhenti sebentar sampai siklus berjalan selesai dan mode baru mulai.
+        Mode live butuh izin di .env, API key yang bisa trading, dan kalimat konfirmasi.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              properties:
+                mode: { type: string, enum: [watch, paper, live] }
+                confirm: { type: string, description: Isi field phrase; hanya untuk mode live }
+      responses:
+        "200": { $ref: "#/components/responses/Mode" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/entries/pause:
+    post:
+      operationId: pauseEntries
+      description: Menghentikan pembelian baru dan membatalkan limit buy. TP/SL tetap berjalan.
+      responses:
+        "200": { $ref: "#/components/responses/Paused" }
+        "401": { $ref: "#/components/responses/Error" }
+  /api/v1/entries/resume:
+    post:
+      operationId: resumeEntries
+      responses:
+        "200": { $ref: "#/components/responses/Paused" }
+        "401": { $ref: "#/components/responses/Error" }
+components:
+  securitySchemes:
+    token: { type: http, scheme: bearer }
+  responses:
+    Error:
+      description: Permintaan gagal
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error: { type: string }
+    Mode:
+      description: Keadaan mode
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ModeInfo" }
+    Paused:
+      description: Keadaan jeda terbaru
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [paused]
+            properties:
+              paused: { type: boolean }
+  schemas:
+    Status:
+      type: object
+      required: [mode, started_at, timeframe_minutes, paused, halted, idr_free, idr_held, equity, wallet, slot, cycle, day, pairs]
+      properties:
+        mode: { type: string, enum: [watch, paper, live], description: "watch: menilai tanpa membeli, memakai catatan simulasi" }
+        started_at: { type: string, format: date-time }
+        timeframe_minutes: { type: integer }
+        paused: { type: boolean }
+        halted: { type: boolean, description: Batas rugi harian tercapai }
+        idr_free: { type: number }
+        idr_held: { type: number, description: Tertahan di order beli }
+        equity: { type: number, description: IDR ditambah nilai posisi milik bot }
+        wallet:
+          type: array
+          description: Saldo setiap aset, IDR dulu; kosong sebelum saldo terbaca
+          items: { $ref: "#/components/schemas/Asset" }
+        slot: { type: number, description: Modal terbesar yang boleh masuk ke satu koin }
+        cycle: { $ref: "#/components/schemas/Cycle" }
+        day: { $ref: "#/components/schemas/Day" }
+        pairs:
+          type: array
+          items: { $ref: "#/components/schemas/PairStatus" }
+    Account:
+      type: object
+      required: [state, error, updated_at, assets]
+      properties:
+        state:
+          type: string
+          enum: ["off", live, loading, ok, error]
+          description: off = API key belum diisi; live = bot live, saldonya ada di status; error = assets adalah bacaan terakhir yang berhasil
+        error: { type: string, description: Kosong bila tidak ada masalah }
+        updated_at: { type: string, format: date-time, description: Tahun 0001 bila belum pernah berhasil }
+        assets:
+          type: array
+          description: IDR dulu, lalu menurut nilai
+          items: { $ref: "#/components/schemas/AccountAsset" }
+    ModeInfo:
+      type: object
+      required: [mode, next, live_block, phrase, error]
+      properties:
+        mode: { type: string, enum: [watch, paper, live] }
+        next: { type: string, description: Mode tujuan selama pergantian; kosong bila tidak sedang berganti }
+        live_block: { type: string, description: Alasan mode live belum bisa dipilih; kosong bila bisa }
+        phrase: { type: string, description: Kalimat yang harus diketik untuk mode live }
+        error: { type: string, description: Kegagalan pergantian terakhir }
+    OutlookBoard:
+      type: object
+      required: [enabled, updated_at, error, cost, lessons, horizons, coins]
+      properties:
+        enabled: { type: boolean }
+        updated_at: { type: string, format: date-time, description: Tahun 1 bila layanan belum pernah menjawab }
+        error: { type: string }
+        cost: { type: number, description: Persen biaya beli dan jual yang harus dilampaui agar disebut untung }
+        lessons: { type: integer }
+        horizons:
+          type: array
+          description: Rapor tiap jangka waktu
+          items: { $ref: "#/components/schemas/Record" }
+        coins:
+          type: array
+          description: Dari skor tertinggi
+          items: { $ref: "#/components/schemas/OutlookCoin" }
+    OutlookCoin:
+      type: object
+      required: [pair, core, score, outlook]
+      properties:
+        pair: { type: string }
+        core: { type: boolean, description: Koin utama }
+        score: { type: number, nullable: true, description: Peluang untung dikurangi peluang rugi dalam 1 hari }
+        outlook:
+          type: array
+          description: Dari jangka waktu terpendek
+          items: { $ref: "#/components/schemas/Chance" }
+    Chance:
+      type: object
+      required: [horizon, gain, flat, loss, trust]
+      properties:
+        horizon: { type: string }
+        gain: { type: number, description: Peluang naik melebihi biaya }
+        flat: { type: number, description: Peluang bergerak lebih kecil dari biaya }
+        loss: { type: number, description: Peluang turun melebihi biaya }
+        trust: { type: number, description: "0 = hanya rata-rata kejadian, 1 = sepenuhnya perkiraan model" }
+    Record:
+      type: object
+      required: [horizon, samples, skill, direction, said, happened, proven]
+      properties:
+        horizon: { type: string }
+        samples: { type: integer }
+        skill: { type: number, description: Persen lebih baik dari menebak rata-rata; negatif berarti lebih buruk }
+        direction: { type: number, description: "Kemampuan membedakan naik dan turun; 0.5 = tebakan acak" }
+        said: { type: number, description: "Sepersepuluh peluang untung tertinggi: rata-rata yang diucapkan, persen" }
+        happened: { type: number, description: Yang benar-benar terjadi pada kelompok itu dalam persen }
+        proven: { type: boolean }
+    Scan:
+      type: object
+      required: [mode, total, scanned, updated_at, coins]
+      properties:
+        mode: { type: string, enum: [trade, watch, "off"], description: "trade: bot boleh membeli koin yang lolos; watch: hanya ditampilkan" }
+        total: { type: integer, description: Jumlah koin rupiah di bursa }
+        scanned: { type: integer }
+        updated_at: { type: string, format: date-time }
+        coins:
+          type: array
+          description: Koin yang sudah dinilai, dari yang paling ramai
+          items: { $ref: "#/components/schemas/Coin" }
+    Coin:
+      type: object
+      required: [pair, last, volume, spread, stop_pct, gap, action, eligible, reason]
+      properties:
+        pair: { type: string }
+        last: { type: number }
+        volume: { type: number, description: Median rupiah per hari selama 30 hari }
+        spread: { type: number, description: Persen selisih harga jual dan beli }
+        stop_pct: { type: number, description: Jarak stop loss dari harga dalam persen }
+        gap: { type: number, description: Persen yang masih harus naik ke batas beli; negatif berarti sudah di atasnya }
+        action: { type: string, enum: [buy, sell, wait] }
+        eligible: { type: boolean, description: Boleh dibeli bot bila sinyal beli muncul }
+        reason: { type: string, description: Alasan tidak boleh dibeli }
+    Recommendation:
+      type: object
+      required: [state, updated_at, capital, free, slot, min_capital, fits, items]
+      properties:
+        state: { type: string, enum: ["off", live, loading, ok, error], description: Keadaan pembacaan saldo }
+        updated_at: { type: string, format: date-time }
+        capital: { type: number, description: Seluruh rupiah di akun; koin pribadi tidak dihitung }
+        free: { type: number }
+        slot: { type: number, description: Jatah terbesar per koin }
+        min_capital: { type: number, description: Modal terkecil untuk satu pembelian }
+        fits: { type: integer, description: Jumlah koin yang bisa dipegang sekaligus dengan modal ini }
+        items:
+          type: array
+          description: Kosong sebelum saldo terbaca
+          items: { $ref: "#/components/schemas/Suggestion" }
+    Suggestion:
+      type: object
+      required: [pair, action, reason, amount, qty, stop, loss, owned]
+      properties:
+        pair: { type: string }
+        action: { type: string, enum: [buy, sell, hold, wait] }
+        reason: { type: string }
+        amount: { type: number, description: "Rupiah yang disarankan; untuk wait, perkiraan bila sinyal muncul pada harga sekarang (0 = tidak bisa dibeli)" }
+        qty: { type: number }
+        stop: { type: number, description: "Harga stop loss; untuk hold, batas jual strategi" }
+        loss: { type: number, description: Perkiraan rugi bila stop loss kena, termasuk biaya }
+        owned: { type: number, description: Nilai koin ini yang sudah ada di akun }
+    AccountAsset:
+      type: object
+      required: [asset, free, held, price]
+      properties:
+        asset: { type: string, example: btc }
+        free: { type: number }
+        held: { type: number, description: Tertahan order terbuka }
+        price: { type: number, description: Harga dalam IDR; 0 bila tidak diketahui }
+    Asset:
+      type: object
+      required: [asset, free, held, bot, price]
+      properties:
+        asset: { type: string, example: btc }
+        free: { type: number }
+        held: { type: number, description: Tertahan order terbuka }
+        bot: { type: number, description: Bagian yang dibeli bot; selebihnya tidak pernah disentuh bot }
+        price: { type: number, description: Harga dalam IDR; 0 bila bot tidak memantau koin ini }
+    Cycle:
+      type: object
+      description: Putaran pemeriksaan terakhir
+      required: [count, finished_at, duration_ms, interval_ms]
+      properties:
+        count: { type: integer, format: int64 }
+        finished_at: { type: string, format: date-time }
+        duration_ms: { type: integer, format: int64 }
+        interval_ms: { type: integer, format: int64, description: Jarak antar siklus }
+    Step:
+      type: object
+      required: [seq, time, pair, stage, message]
+      properties:
+        seq: { type: integer, format: int64 }
+        time: { type: string, format: date-time }
+        pair: { type: string, description: Kosong bila menyangkut seluruh bot }
+        stage: { type: string, enum: [price, candle, order, guard, model, decide, balance, cycle, error] }
+        message: { type: string }
+    Trace:
+      type: object
+      required: [last, steps]
+      properties:
+        last: { type: integer, format: int64, description: Nomor langkah terbaru }
+        steps:
+          type: array
+          items: { $ref: "#/components/schemas/Step" }
+    Day:
+      type: object
+      description: Hasil terealisasi hari ini (WIB)
+      required: [date, start_equity, realized]
+      properties:
+        date: { type: string, description: Kosong sebelum siklus pertama berhasil }
+        start_equity: { type: number }
+        realized: { type: number }
+    PairStatus:
+      type: object
+      required: [pair, last, bid, ask, high_24h, low_24h, signal, advice, decider, decision, position, entries, exiting, note, updated_at, error]
+      properties:
+        pair: { type: string }
+        last: { type: number, description: 0 sebelum harga pertama diterima }
+        bid: { type: number }
+        ask: { type: number }
+        high_24h: { type: number }
+        low_24h: { type: number }
+        signal: { $ref: "#/components/schemas/Signal" }
+        advice:
+          nullable: true
+          description: Prediksi deep learning untuk candle terakhir; null bila tidak tersedia
+          allOf: [{ $ref: "#/components/schemas/Advice" }]
+        decider: { type: string, enum: [trend, agent, pending], description: "Penentu signal.action: strategi tren, agen, atau masih menunggu agen" }
+        decision:
+          nullable: true
+          description: Keputusan agen untuk candle terakhir; null bila tidak tersedia
+          allOf: [{ $ref: "#/components/schemas/Decision" }]
+        position:
+          nullable: true
+          allOf: [{ $ref: "#/components/schemas/Position" }]
+        entries:
+          type: array
+          items: { $ref: "#/components/schemas/Entry" }
+        exiting: { type: boolean, description: Market sell sedang diproses }
+        note: { type: string, description: Alasan sinyal beli tidak dijalankan }
+        updated_at: { type: string, format: date-time, description: Siklus sukses terakhir; tahun 0001 bila belum ada }
+        error: { type: string, description: Kosong bila siklus terakhir sukses }
+    Signal:
+      type: object
+      required: [action, ready, candle_time, close, breakout, exit_level, trend, atr]
+      properties:
+        action: { type: string, enum: [wait, buy, sell] }
+        ready: { type: boolean, description: false bila candle belum cukup atau basi }
+        candle_time: { type: string, format: date-time, description: Awal candle yang dinilai }
+        close: { type: number }
+        breakout: { type: number, description: Tutup di atas harga ini berarti tembus ke atas }
+        exit_level: { type: number, description: Tutup di bawah harga ini berarti tren berakhir }
+        trend: { type: number, description: Rata-rata 1200 candle }
+        atr: { type: number, description: Rentang gerak rata-rata per candle }
+    Advice:
+      type: object
+      required: [candle_time, prob_up, vol_change, scale, version]
+      properties:
+        candle_time: { type: string, format: date-time }
+        prob_up: { type: number, description: "Peluang harga naik dalam 7 hari, 0 sampai 1. Belum terbukti akurat; hanya informasi" }
+        vol_change: { type: number, description: "Perkiraan volatilitas 7 hari ke depan dibanding sekarang; 1,2 berarti 20% lebih bergejolak" }
+        scale: { type: number, description: "Pengali ukuran posisi, 0,5 sampai 1. Hanya dipakai bila DL_SIZING=true" }
+        version: { type: string }
+    Decision:
+      type: object
+      required: [candle_time, enter, stay, edge, buy_above, sell_below, votes, votes_stay, factors, lessons, approved]
+      properties:
+        candle_time: { type: string, format: date-time }
+        enter: { type: boolean, description: Membeli bila belum punya }
+        stay: { type: boolean, description: Tetap memegang bila sudah punya }
+        edge: { type: number, description: Perkiraan kelebihan nilai memegang koin dibanding tidak, dalam persen }
+        buy_above: { type: number, description: Dibeli bila edge di atas ini }
+        sell_below: { type: number, description: Dijual bila edge di bawah ini }
+        votes: { type: number, description: "Porsi anggota agen yang ingin membeli, 0 sampai 1" }
+        votes_stay: { type: number, description: "Porsi anggota agen yang ingin tetap memegang, 0 sampai 1" }
+        factors:
+          type: array
+          description: Pengamatan yang paling berpengaruh
+          items: { $ref: "#/components/schemas/Factor" }
+        lessons: { type: integer, description: Jumlah pelajaran sejak pelatihan awal }
+        approved: { type: boolean, description: Lulus syarat untuk memutuskan di mode live }
+    Factor:
+      type: object
+      required: [name, effect]
+      properties:
+        name: { type: string }
+        effect: { type: number, description: "Dalam persen; positif mendorong memegang koin" }
+    Agent:
+      type: object
+      required: [mode, deciding, approved, lessons, learned_until, next_lesson, error, years, recent, curve]
+      properties:
+        mode: { type: string, enum: [decide, watch, "off"] }
+        deciding: { type: boolean, description: Keputusan agen sedang dijalankan bot }
+        approved: { type: boolean, description: Lulus syarat untuk memutuskan di mode live }
+        lessons: { type: integer }
+        learned_until: { type: string, format: date-time }
+        next_lesson: { type: string, format: date-time }
+        error: { type: string }
+        years: { type: array, items: { $ref: "#/components/schemas/AgentVersus" } }
+        recent:
+          nullable: true
+          description: Dua tahun terakhir; null bila catatannya kurang
+          allOf: [{ $ref: "#/components/schemas/AgentVersus" }]
+        curve:
+          type: array
+          description: Nilai modal 1 sejak awal catatan
+          items: { $ref: "#/components/schemas/AgentPoint" }
+    AgentVersus:
+      type: object
+      required: [year, agent, trend]
+      properties:
+        year: { type: string }
+        agent: { $ref: "#/components/schemas/AgentScore" }
+        trend: { $ref: "#/components/schemas/AgentScore" }
+    AgentScore:
+      type: object
+      required: [return, drawdown, sharpe, trades]
+      properties:
+        return: { type: number, description: Persen }
+        drawdown: { type: number, description: Penurunan terdalam dalam persen }
+        sharpe: { type: number }
+        trades: { type: integer }
+    AgentPoint:
+      type: object
+      required: [time, agent, trend]
+      properties:
+        time: { type: integer, format: int64 }
+        agent: { type: number }
+        trend: { type: number }
+    Position:
+      type: object
+      required: [qty, entry, cost, take_profit, stop_loss, pnl, pnl_pct, opened_at]
+      properties:
+        qty: { type: number }
+        entry: { type: number, description: Harga beli rata-rata }
+        cost: { type: number }
+        take_profit: { type: number, description: 0 bila nonaktif }
+        stop_loss: { type: number }
+        pnl: { type: number, description: Belum terealisasi, sebelum biaya jual }
+        pnl_pct: { type: number }
+        opened_at: { type: string, format: date-time }
+    Entry:
+      type: object
+      required: [price, qty, filled_qty, created_at]
+      properties:
+        price: { type: number }
+        qty: { type: number }
+        filled_qty: { type: number }
+        created_at: { type: string, format: date-time }
+    Candle:
+      type: object
+      required: [time, open, high, low, close, volume]
+      properties:
+        time: { type: integer, format: int64, description: Detik Unix awal candle }
+        open: { type: number }
+        high: { type: number }
+        low: { type: number }
+        close: { type: number }
+        volume: { type: number }
+    Tick:
+      type: object
+      required: [time, price]
+      properties:
+        time: { type: integer, format: int64, description: Detik Unix }
+        price: { type: number }
+    Event:
+      type: object
+      required: [time, pair, kind, message]
+      properties:
+        time: { type: string, format: date-time }
+        pair: { type: string, description: Kosong bila menyangkut seluruh bot }
+        kind: { type: string, enum: [scan, order, buy, sell, info, warn] }
+        message: { type: string }
+    EquityPoint:
+      type: object
+      required: [time, equity]
+      properties:
+        time: { type: integer, format: int64, description: Detik Unix }
+        equity: { type: number }
+    TradeList:
+      type: object
+      required: [total, wins, pnl, trades]
+      properties:
+        total: { type: integer }
+        wins: { type: integer }
+        pnl: { type: number }
+        trades:
+          type: array
+          items: { $ref: "#/components/schemas/Trade" }
+    Trade:
+      type: object
+      required: [id, pair, opened_at, closed_at, entry, exit, qty, pnl, pnl_pct, reason, estimated]
+      properties:
+        id: { type: string }
+        pair: { type: string }
+        opened_at: { type: string, format: date-time }
+        closed_at: { type: string, format: date-time }
+        entry: { type: number }
+        exit: { type: number }
+        qty: { type: number }
+        pnl: { type: number, description: Setelah biaya }
+        pnl_pct: { type: number }
+        reason: { type: string, enum: [take_profit, stop_loss, trend_exit] }
+        estimated: { type: boolean, description: Harga jual memakai perkiraan karena bursa tidak melaporkannya }

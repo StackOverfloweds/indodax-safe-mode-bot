@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"safe-mode/internal/account"
+	"safe-mode/internal/advisor"
 	"safe-mode/internal/engine"
 	"safe-mode/internal/exchange"
 	"safe-mode/internal/scan"
@@ -59,7 +60,7 @@ type tradeList struct {
 }
 
 // Handler membangun seluruh rute. Semua kecuali /health membutuhkan bearer token.
-func Handler(bot Bot, acct func() account.Snapshot, coins func() scan.Result, token string, origins []string) http.Handler {
+func Handler(bot Bot, acct func() account.Snapshot, coins func() scan.Result, agent func() advisor.AgentStatus, token string, origins []string) http.Handler {
 	private := http.NewServeMux()
 	private.HandleFunc("GET /api/v1/status", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, http.StatusOK, bot.Status())
@@ -120,6 +121,9 @@ func Handler(bot Bot, acct func() account.Snapshot, coins func() scan.Result, to
 	})
 	private.HandleFunc("GET /api/v1/account", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, http.StatusOK, acct())
+	})
+	private.HandleFunc("GET /api/v1/agent", func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, http.StatusOK, agent())
 	})
 	private.HandleFunc("GET /api/v1/scan", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, http.StatusOK, coins())

@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Indodax Safe Mode Bot API
-  version: 1.5.0
+  version: 1.6.0
   description: Dipakai dashboard. Semua waktu berformat RFC 3339 kecuali disebutkan lain; semua nilai uang dalam IDR.
 servers:
   - url: http://127.0.0.1:8080
@@ -123,6 +123,17 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Account" }
+        "401": { $ref: "#/components/responses/Error" }
+  /api/v1/agent:
+    get:
+      operationId: getAgent
+      description: Rapor agen reinforcement learning. Semua angka dari keputusan yang dibuat sebelum candle-nya dipelajari.
+      responses:
+        "200":
+          description: Rapor terakhir
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Agent" }
         "401": { $ref: "#/components/responses/Error" }
   /api/v1/scan:
     get:
@@ -323,7 +334,7 @@ components:
         realized: { type: number }
     PairStatus:
       type: object
-      required: [pair, last, bid, ask, high_24h, low_24h, signal, advice, position, entries, exiting, note, updated_at, error]
+      required: [pair, last, bid, ask, high_24h, low_24h, signal, advice, decider, decision, position, entries, exiting, note, updated_at, error]
       properties:
         pair: { type: string }
         last: { type: number, description: 0 sebelum harga pertama diterima }
@@ -336,6 +347,11 @@ components:
           nullable: true
           description: Prediksi deep learning untuk candle terakhir; null bila tidak tersedia
           allOf: [{ $ref: "#/components/schemas/Advice" }]
+        decider: { type: string, enum: [trend, agent, pending], description: "Penentu signal.action: strategi tren, agen, atau masih menunggu agen" }
+        decision:
+          nullable: true
+          description: Keputusan agen untuk candle terakhir; null bila tidak tersedia
+          allOf: [{ $ref: "#/components/schemas/Decision" }]
         position:
           nullable: true
           allOf: [{ $ref: "#/components/schemas/Position" }]
@@ -367,6 +383,72 @@ components:
         vol_change: { type: number, description: "Perkiraan volatilitas 7 hari ke depan dibanding sekarang; 1,2 berarti 20% lebih bergejolak" }
         scale: { type: number, description: "Pengali ukuran posisi, 0,5 sampai 1. Hanya dipakai bila DL_SIZING=true" }
         version: { type: string }
+    Decision:
+      type: object
+      required: [candle_time, enter, stay, edge, buy_above, sell_below, votes, votes_stay, factors, lessons, approved]
+      properties:
+        candle_time: { type: string, format: date-time }
+        enter: { type: boolean, description: Membeli bila belum punya }
+        stay: { type: boolean, description: Tetap memegang bila sudah punya }
+        edge: { type: number, description: Perkiraan kelebihan nilai memegang koin dibanding tidak, dalam persen }
+        buy_above: { type: number, description: Dibeli bila edge di atas ini }
+        sell_below: { type: number, description: Dijual bila edge di bawah ini }
+        votes: { type: number, description: "Porsi anggota agen yang ingin membeli, 0 sampai 1" }
+        votes_stay: { type: number, description: "Porsi anggota agen yang ingin tetap memegang, 0 sampai 1" }
+        factors:
+          type: array
+          description: Pengamatan yang paling berpengaruh
+          items: { $ref: "#/components/schemas/Factor" }
+        lessons: { type: integer, description: Jumlah pelajaran sejak pelatihan awal }
+        approved: { type: boolean, description: Lulus syarat untuk memutuskan di mode live }
+    Factor:
+      type: object
+      required: [name, effect]
+      properties:
+        name: { type: string }
+        effect: { type: number, description: "Dalam persen; positif mendorong memegang koin" }
+    Agent:
+      type: object
+      required: [mode, deciding, approved, lessons, learned_until, next_lesson, error, years, recent, curve]
+      properties:
+        mode: { type: string, enum: [decide, watch, "off"] }
+        deciding: { type: boolean, description: Keputusan agen sedang dijalankan bot }
+        approved: { type: boolean, description: Lulus syarat untuk memutuskan di mode live }
+        lessons: { type: integer }
+        learned_until: { type: string, format: date-time }
+        next_lesson: { type: string, format: date-time }
+        error: { type: string }
+        years: { type: array, items: { $ref: "#/components/schemas/AgentVersus" } }
+        recent:
+          nullable: true
+          description: Dua tahun terakhir; null bila catatannya kurang
+          allOf: [{ $ref: "#/components/schemas/AgentVersus" }]
+        curve:
+          type: array
+          description: Nilai modal 1 sejak awal catatan
+          items: { $ref: "#/components/schemas/AgentPoint" }
+    AgentVersus:
+      type: object
+      required: [year, agent, trend]
+      properties:
+        year: { type: string }
+        agent: { $ref: "#/components/schemas/AgentScore" }
+        trend: { $ref: "#/components/schemas/AgentScore" }
+    AgentScore:
+      type: object
+      required: [return, drawdown, sharpe, trades]
+      properties:
+        return: { type: number, description: Persen }
+        drawdown: { type: number, description: Penurunan terdalam dalam persen }
+        sharpe: { type: number }
+        trades: { type: integer }
+    AgentPoint:
+      type: object
+      required: [time, agent, trend]
+      properties:
+        time: { type: integer, format: int64 }
+        agent: { type: number }
+        trend: { type: number }
     Position:
       type: object
       required: [qty, entry, cost, take_profit, stop_loss, pnl, pnl_pct, opened_at]

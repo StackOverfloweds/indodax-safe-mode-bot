@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"time"
 
 	"safe-mode/internal/advisor"
@@ -28,20 +29,22 @@ type Status struct {
 }
 
 type PairStatus struct {
-	Pair      string          `json:"pair"`
-	Last      float64         `json:"last"`
-	Bid       float64         `json:"bid"`
-	Ask       float64         `json:"ask"`
-	High24h   float64         `json:"high_24h"`
-	Low24h    float64         `json:"low_24h"`
-	Signal    strategy.Signal `json:"signal"`
-	Advice    *advisor.Advice `json:"advice"` // null bila prediksi tidak tersedia
-	Position  *PositionStatus `json:"position"`
-	Entries   []EntryStatus   `json:"entries"`
-	Exiting   bool            `json:"exiting"`
-	Note      string          `json:"note"`       // alasan sinyal beli tidak dijalankan
-	UpdatedAt time.Time       `json:"updated_at"` // siklus sukses terakhir
-	Error     string          `json:"error"`
+	Pair      string            `json:"pair"`
+	Last      float64           `json:"last"`
+	Bid       float64           `json:"bid"`
+	Ask       float64           `json:"ask"`
+	High24h   float64           `json:"high_24h"`
+	Low24h    float64           `json:"low_24h"`
+	Signal    strategy.Signal   `json:"signal"`
+	Advice    *advisor.Advice   `json:"advice"`   // null bila prediksi tidak tersedia
+	Decider   string            `json:"decider"`  // penentu sinyal: trend, agent, atau pending
+	Decision  *advisor.Decision `json:"decision"` // keputusan agen; null bila tidak tersedia
+	Position  *PositionStatus   `json:"position"`
+	Entries   []EntryStatus     `json:"entries"`
+	Exiting   bool              `json:"exiting"`
+	Note      string            `json:"note"`       // alasan sinyal beli tidak dijalankan
+	UpdatedAt time.Time         `json:"updated_at"` // siklus sukses terakhir
+	Error     string            `json:"error"`
 }
 
 type PositionStatus struct {
@@ -77,7 +80,7 @@ func (e *Engine) refreshSnapshot() {
 	for _, name := range e.pairs {
 		p, m := e.st.Pairs[name], e.mem[name]
 		s := PairStatus{Pair: name, Last: m.ticker.Last, Bid: m.ticker.Bid, Ask: m.ticker.Ask,
-			High24h: m.ticker.High, Low24h: m.ticker.Low, Signal: m.signal, Advice: m.advice, Entries: []EntryStatus{},
+			High24h: m.ticker.High, Low24h: m.ticker.Low, Signal: m.signal, Advice: m.advice, Decider: cmp.Or(m.by, byTrend), Decision: m.decision, Entries: []EntryStatus{},
 			Exiting: p.Exit != nil, Note: m.note, UpdatedAt: m.updated, Error: m.lastError}
 		for _, o := range p.Entries {
 			s.Entries = append(s.Entries, EntryStatus{o.Price, o.Qty, o.FilledQty, o.CreatedAt})

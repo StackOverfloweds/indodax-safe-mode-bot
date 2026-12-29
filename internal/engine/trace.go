@@ -78,6 +78,10 @@ func (e *Engine) traceDecision(pair string) {
 	case p.Exit != nil:
 		e.trace("decide", pair, "Jual: menunggu order jual selesai")
 	case pos != nil:
+		if m.by == byAgent {
+			e.trace("decide", pair, "Tahan: agen memilih tetap memegang, stop loss Rp%s", price(pos.Stop))
+			return
+		}
 		level := max(pos.Stop, s.ExitLevel)
 		e.trace("decide", pair, "Tahan: dijual bila turun %s ke Rp%s", percent((1-level/last)*100), price(level))
 	case len(p.Entries) > 0:
@@ -86,6 +90,10 @@ func (e *Engine) traceDecision(pair string) {
 		e.trace("decide", pair, "Tunggu: candle belum cukup untuk menilai")
 	case m.note != "":
 		e.trace("decide", pair, "Tunggu: sinyal beli dilewati, %s", m.note)
+	case m.by == byPending:
+		e.trace("decide", pair, "Tunggu: menunggu keputusan agen")
+	case m.by == byAgent:
+		e.trace("decide", pair, "Tunggu: agen belum melihat keuntungan yang cukup")
 	default:
 		level := max(s.Breakout, s.Trend)
 		if last > level {
@@ -141,7 +149,7 @@ func (e *Engine) slot(idr float64) float64 {
 }
 
 func (e *Engine) traceSignal(pair string, added int) {
-	s := e.mem[pair].signal
+	s := e.mem[pair].trend
 	verdict := map[strategy.Action]string{strategy.Buy: "sinyal beli", strategy.Sell: "di bawah batas jual", strategy.Wait: "belum ada sinyal"}[s.Action]
 	if !s.Ready {
 		verdict = "belum cukup untuk menilai"

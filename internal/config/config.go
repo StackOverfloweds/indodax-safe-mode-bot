@@ -55,6 +55,7 @@ type Config struct {
 
 	DLURL    string // layanan prediksi, kosong = nonaktif
 	DLSizing bool   // prediksi boleh mengecilkan posisi
+	RLMode   string // agen: decide, watch, off
 
 	APIAddr     string
 	APIToken    string
@@ -139,6 +140,7 @@ func FromEnv(getenv func(string) string) (*Config, error) {
 
 		DLURL:    r.str("DL_URL", ""),
 		DLSizing: r.boolean("DL_SIZING", false),
+		RLMode:   r.str("RL_MODE", "decide"),
 
 		APIAddr:     r.str("API_ADDR", "127.0.0.1:8080"),
 		APIToken:    r.str("API_TOKEN", ""),
@@ -226,6 +228,11 @@ func (r *reader) check(c *Config) {
 	}
 	if u, err := url.Parse(c.DLURL); c.DLURL != "" && (err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "") {
 		r.fail("DL_URL harus berupa alamat http, misalnya http://127.0.0.1:8000")
+	}
+	switch c.RLMode {
+	case "decide", "watch", "off":
+	default:
+		r.fail("RL_MODE harus decide, watch, atau off")
 	}
 	if c.DLSizing && c.DLURL == "" {
 		r.fail("DL_SIZING=true membutuhkan DL_URL")

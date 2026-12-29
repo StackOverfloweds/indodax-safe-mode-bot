@@ -16,7 +16,7 @@ func TestSmokePublicAPI(t *testing.T) {
 	if os.Getenv("INDODAX_SMOKE") == "" {
 		t.Skip("set INDODAX_SMOKE=1 untuk menjalankan")
 	}
-	md := indodax.New("https://indodax.com", "http://127.0.0.1:1/tidak-dipakai", "", "")
+	md := indodax.New("https://indodax.com")
 	e, err := New(md, filepath.Join(t.TempDir(), "paper.json"), 1_000_000)
 	if err != nil {
 		t.Fatal(err)

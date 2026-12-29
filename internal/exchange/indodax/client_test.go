@@ -2,15 +2,11 @@ package indodax
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha512"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -24,40 +20,19 @@ const (
 	incJSON   = `{"increments":{"btc_idr":"1000"}}`
 )
 
-// fake menjalankan server palsu; tapi menangani method privat setelah tanda tangan diperiksa.
-func fake(t *testing.T, public map[string]string, tapi func(w http.ResponseWriter, f url.Values)) *Client {
+// fake menjalankan server data publik palsu.
+func fake(t *testing.T, public map[string]string) *Client {
 	t.Helper()
-	var last int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/tapi" {
-			body, ok := public[r.URL.Path]
-			if !ok {
-				http.NotFound(w, r)
-				return
-			}
-			io.WriteString(w, body)
+		body, ok := public[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
 			return
 		}
-		raw, _ := io.ReadAll(r.Body)
-		mac := hmac.New(sha512.New, []byte("rahasia"))
-		mac.Write(raw)
-		if r.Header.Get("Key") != "kunci" || r.Header.Get("Sign") != hex.EncodeToString(mac.Sum(nil)) {
-			t.Error("tanda tangan salah")
-		}
-		f, _ := url.ParseQuery(string(raw))
-		n, _ := strconv.ParseInt(f.Get("nonce"), 10, 64)
-		if n <= last {
-			t.Errorf("nonce tidak naik: %d setelah %d", n, last)
-		}
-		last = n
-		tapi(w, f)
+		io.WriteString(w, body)
 	}))
 	t.Cleanup(srv.Close)
-	return New(srv.URL, srv.URL+"/tapi", "kunci", "rahasia")
-}
-
-func reply(body string) func(http.ResponseWriter, url.Values) {
-	return func(w http.ResponseWriter, _ url.Values) { io.WriteString(w, body) }
+	return New(srv.URL)
 }
 
 var ctx = context.Background()
@@ -76,7 +51,7 @@ func TestTicker(t *testing.T) {
 		"halaman HTML":  {`<html>maintenance</html>`, false},
 		"last berhuruf": {`{"tickers":{"btc_idr":{"buy":"1","high":"1","last":"abc","low":"1","sell":"1"}}}`, false},
 	} {
-		c := fake(t, map[string]string{"/api/ticker_all": tc.body}, nil)
+		c := fake(t, map[string]string{"/api/ticker_all": tc.body})
 		tk, err := c.Ticker(ctx, "btc_idr")
 		if (err == nil) != tc.ok {
 			t.Errorf("%s: err=%v", name, err)
@@ -85,19 +60,19 @@ func TestTicker(t *testing.T) {
 			t.Errorf("%s: %+v", name, tk)
 		}
 	}
-	if _, err := fake(t, nil, nil).Ticker(ctx, "btc_idr"); err == nil {
+	if _, err := fake(t, nil).Ticker(ctx, "btc_idr"); err == nil {
 		t.Error("HTTP 404 harus menjadi error")
 	}
 }
 
 func TestCandlesSortedAndValidated(t *testing.T) {
 	const p = "/tradingview/history_v2"
-	c := fake(t, map[string]string{p: `[{"Time":200,"Open":2,"High":3,"Low":1,"Close":2,"Volume":"1.5"},{"Time":100,"Open":2,"High":3,"Low":1,"Close":2,"Volume":"1"}]`}, nil)
+	c := fake(t, map[string]string{p: `[{"Time":200,"Open":2,"High":3,"Low":1,"Close":2,"Volume":"1.5"},{"Time":100,"Open":2,"High":3,"Low":1,"Close":2,"Volume":"1"}]`})
 	cs, err := c.Candles(ctx, "btc_idr", 15, 10)
 	if err != nil || len(cs) != 2 || cs[0].Time.Unix() != 100 || cs[1].Volume != 1.5 {
 		t.Fatalf("%+v %v", cs, err)
 	}
-	c = fake(t, map[string]string{p: `[{"Time":100,"Open":5,"High":3,"Low":1,"Close":2,"Volume":"1"}]`}, nil)
+	c = fake(t, map[string]string{p: `[{"Time":100,"Open":5,"High":3,"Low":1,"Close":2,"Volume":"1"}]`})
 	if _, err := c.Candles(ctx, "btc_idr", 15, 10); err == nil {
 		t.Error("high di bawah open harus ditolak")
 	}
@@ -118,7 +93,7 @@ func TestCandlesLongRange(t *testing.T) {
 	}))
 	defer srv.Close()
 	const want = 30 * 96
-	cs, err := New(srv.URL, "", "", "").Candles(ctx, "btc_idr", 15, want)
+	cs, err := New(srv.URL).Candles(ctx, "btc_idr", 15, want)
 	if err != nil || len(cs) != want {
 		t.Fatalf("%d candle, mau %d, err=%v", len(cs), want, err)
 	}
@@ -126,112 +101,6 @@ func TestCandlesLongRange(t *testing.T) {
 		if d := cs[i].Time.Unix() - cs[i-1].Time.Unix(); d != step {
 			t.Fatalf("jarak candle ke-%d = %d detik", i, d)
 		}
-	}
-}
-
-func TestBalances(t *testing.T) {
-	c := fake(t, nil, reply(`{"success":1,"return":{"balance":{"idr":50000,"btc":"0.10000000"},"balance_hold":{"idr":0,"btc":"0.20000000"}}}`))
-	b, err := c.Balances(ctx)
-	if err != nil || b["idr"].Free != 50000 || b["btc"] != (exchange.Balance{Free: 0.1, Held: 0.2}) {
-		t.Fatalf("%+v %v", b, err)
-	}
-	for name, body := range map[string]string{
-		"tanpa saldo": `{"success":1,"return":{}}`,
-		"tanpa hold":  `{"success":1,"return":{"balance":{"idr":1}}}`,
-		"gagal":       `{"success":0,"error":"Invalid credentials","error_code":"invalid_credentials"}`,
-		"rusak":       `oops`,
-	} {
-		if _, err := fake(t, nil, reply(body)).Balances(ctx); err == nil {
-			t.Errorf("%s: harus error, bukan saldo nol", name)
-		}
-	}
-}
-
-func TestPlace(t *testing.T) {
-	public := map[string]string{"/api/pairs": pairsJSON, "/api/price_increments": incJSON}
-	req := exchange.OrderRequest{ClientID: "sm-1", Pair: "btc_idr", Side: exchange.Buy, Type: exchange.Limit, Price: 894108000, Qty: 0.00019098}
-
-	var got url.Values
-	c := fake(t, public, func(w http.ResponseWriter, f url.Values) {
-		got = f
-		io.WriteString(w, `{"success":1,"return":{"order_id":59632813}}`)
-	})
-	id, err := c.Place(ctx, req)
-	if err != nil || id != "59632813" {
-		t.Fatalf("id=%q err=%v", id, err)
-	}
-	for k, want := range map[string]string{"method": "trade", "type": "buy", "price": "894108000", "btc": "0.00019098", "order_type": "limit", "client_order_id": "sm-1", "idr": ""} {
-		if got.Get(k) != want {
-			t.Errorf("%s = %q, mau %q", k, got.Get(k), want)
-		}
-	}
-	if _, err := c.Place(ctx, exchange.OrderRequest{ClientID: "sm-2", Pair: "btc_idr", Side: exchange.Sell, Type: exchange.Market, Qty: 0.0001}); err != nil {
-		t.Fatal(err)
-	}
-	if got.Has("price") || got.Get("order_type") != "market" {
-		t.Errorf("market sell salah: %v", got)
-	}
-
-	got = nil
-	bad := req
-	bad.Price++
-	if _, err := c.Place(ctx, bad); !exchange.Rejected(err) || got != nil {
-		t.Errorf("harga tidak valid harus ditolak sebelum dikirim: %v", err)
-	}
-	c = fake(t, public, reply(`{"success":0,"error":"client order id sm-1 already exists"}`))
-	if _, err := c.Place(ctx, req); !errors.Is(err, exchange.ErrDuplicateID) {
-		t.Errorf("duplikat tidak dikenali: %v", err)
-	}
-	c = fake(t, public, reply(`{"success":0,"error":"Insufficient balance."}`))
-	if _, err := c.Place(ctx, req); !exchange.Rejected(err) {
-		t.Errorf("penolakan harus pasti: %v", err)
-	}
-	// Gangguan server: order mungkin sudah masuk, jadi tidak boleh dianggap ditolak.
-	c = fake(t, public, func(w http.ResponseWriter, _ url.Values) {
-		w.WriteHeader(502)
-		io.WriteString(w, `{"success":0,"error":"x"}`)
-	})
-	if _, err := c.Place(ctx, req); err == nil || exchange.Rejected(err) {
-		t.Errorf("502 harus berstatus tidak pasti: %v", err)
-	}
-}
-
-func TestOrderParsing(t *testing.T) {
-	near := func(a, b float64) bool { return a-b < 1e-12 && b-a < 1e-12 }
-	for name, tc := range map[string]struct {
-		body   string
-		filled float64
-		ok     bool
-	}{
-		"koin sebagian":    {`"type":"sell","price":"100","order_btc":"2","remain_btc":"0.5","status":"open"`, 1.5, true},
-		"rupiah batal":     {`"type":"buy","price":"100207000","order_rp":"336058","remain_rp":"336058","refund_idr":"3866","status":"cancelled"`, 0, true},
-		"rupiah terisi":    {`"type":"buy","price":"100","order_rp":"1000","remain_rp":"0","refund_idr":"100","status":"filled"`, 9, true},
-		"tanpa jumlah":     {`"type":"buy","price":"100","status":"filled"`, 0, false},
-		"status baru":      {`"type":"buy","price":"100","order_btc":"1","remain_btc":"0","status":"aneh"`, 0, false},
-		"sisa tidak wajar": {`"type":"buy","price":"100","order_btc":"1","remain_btc":"2","status":"open"`, 0, false},
-	} {
-		c := fake(t, nil, reply(`{"success":1,"return":{"order":{"order_id":"1","client_order_id":"sm-1",`+tc.body+`}}}`))
-		o, err := c.OrderByClientID(ctx, "btc_idr", "sm-1")
-		if (err == nil) != tc.ok || (tc.ok && !near(o.FilledQty, tc.filled)) {
-			t.Errorf("%s: %+v err=%v", name, o, err)
-		}
-	}
-}
-
-func TestOpenOrders(t *testing.T) {
-	c := fake(t, nil, reply(`{"success":1,"return":{"orders":[{"order_id":"172","client_order_id":"a","price":"421004000","type":"sell","order_btc":"0.02","remain_btc":"0.01"}]}}`))
-	if os, err := c.OpenOrders(ctx, "btc_idr"); err != nil || len(os) != 1 || os[0].Status != exchange.Open {
-		t.Fatalf("%+v %v", os, err)
-	}
-	if _, err := fake(t, nil, reply(`{"success":1,"return":{}}`)).OpenOrders(ctx, "btc_idr"); err == nil {
-		t.Error("daftar yang hilang tidak boleh dianggap kosong")
-	}
-}
-
-func TestErrorsDoNotLeakAccountData(t *testing.T) {
-	c := fake(t, nil, reply(`{"email":"orang@contoh.id"}`))
-	if _, err := c.Balances(ctx); err == nil || strings.Contains(err.Error(), "orang@contoh.id") {
-		t.Errorf("err=%v", err)
 	}
 }
 
@@ -252,7 +121,7 @@ func TestBlockedIP(t *testing.T) {
 			w.Header().Set("Retry-After", tc.header)
 			w.WriteHeader(tc.code)
 		}))
-		c := New(srv.URL, "", "", "")
+		c := New(srv.URL)
 		_, err := c.Ticker(ctx, "btc_idr")
 		var b *exchange.BlockedError
 		if !errors.As(err, &b) || time.Until(b.Until) > tc.want || time.Until(b.Until) < tc.want-5*time.Second {
@@ -276,7 +145,7 @@ func TestTickersShareOneRequest(t *testing.T) {
 			w.WriteHeader(code)
 			io.WriteString(w, `{"tickers":{"btc_idr":{"buy":"2","high":"3","last":"2","low":"1","sell":"2"},"rusak_idr":[]}}`)
 		}))
-		c := New(srv.URL, "", "", "")
+		c := New(srv.URL)
 		for range 10 {
 			if _, err := c.Ticker(ctx, "btc_idr"); (err == nil) != (code == 200) {
 				t.Errorf("HTTP %d: %v", code, err)
@@ -293,7 +162,7 @@ func TestTickersShareOneRequest(t *testing.T) {
 }
 
 func TestRulesSurviveOutage(t *testing.T) {
-	c := fake(t, map[string]string{"/api/pairs": pairsJSON, "/api/price_increments": `{"increments":{"btc_idr":"1000"}}`}, nil)
+	c := fake(t, map[string]string{"/api/pairs": pairsJSON, "/api/price_increments": `{"increments":{"btc_idr":"1000"}}`})
 	if _, err := c.Rules(ctx, "btc_idr"); err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +176,7 @@ func TestRulesSurviveOutage(t *testing.T) {
 }
 
 func TestPrices(t *testing.T) {
-	c := fake(t, map[string]string{"/api/ticker_all": `{"tickers":{"btc_idr":{"buy":"900"},"ada_idr":{"buy":"rusak"},"nol_idr":{"buy":"0"},"eth_btc":{"buy":"1"}}}`}, nil)
+	c := fake(t, map[string]string{"/api/ticker_all": `{"tickers":{"btc_idr":{"buy":"900"},"ada_idr":{"buy":"rusak"},"nol_idr":{"buy":"0"},"eth_btc":{"buy":"1"}}}`})
 	p, err := c.Prices(ctx)
 	if err != nil || len(p) != 1 || p["btc"] != 900 {
 		t.Errorf("%v %v", p, err)

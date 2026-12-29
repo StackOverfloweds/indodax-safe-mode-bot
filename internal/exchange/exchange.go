@@ -144,12 +144,14 @@ func Rejected(err error) bool {
 
 // NotFound bernilai true hanya bila bursa menyatakan order tidak ada. Penolakan lain,
 // misalnya batas request atau kredensial, bukan bukti bahwa order tidak ada.
-// Dokumentasi Indodax tidak mencantumkan kalimat pastinya; kalimat yang tidak dikenal
-// membuat bot menunggu dan memberi tahu, bukan melupakan order.
+// Jawaban yang tidak dikenal membuat bot menunggu dan memberi tahu, bukan melupakan order.
 func NotFound(err error) bool {
 	var api *APIError
 	if !errors.As(err, &api) {
 		return false
+	}
+	if api.Code == "-2013" {
+		return true
 	}
 	text := strings.ToLower(strings.ReplaceAll(api.Code+" "+api.Message, "_", " "))
 	return strings.Contains(text, "order") &&

@@ -3,6 +3,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log"
 	"os/signal"
 	"path/filepath"
@@ -47,25 +49,27 @@ func run() error {
 
 	gate := ratelimit.New(filepath.Join(cfg.DataDir, "ratelimit"))
 	tax := cfg.SellTaxPct / 100
+	market := indodax.New(cfg.PublicURL)
+	market.SellTax, market.Gate = tax, gate
 	var ex exchange.Exchange
 	acct := account.Fixed(account.Live)
 	if cfg.DryRun {
 		// API key tidak diteruskan ke simulasi, sehingga mode simulasi mustahil mengirim order.
-		public := indodax.New(cfg.PublicURL, cfg.TapiURL, "", "")
-		public.SellTax, public.Gate = tax, gate
-		ex, err = paper.New(public, filepath.Join(cfg.DataDir, "paper.json"), cfg.PaperBalance)
+		ex, err = paper.New(market, filepath.Join(cfg.DataDir, "paper.json"), cfg.PaperBalance)
 		if err != nil {
 			return err
 		}
 		acct = account.Fixed(account.Off)
 		if cfg.APIKey != "" && cfg.APISecret != "" && cfg.APIToken != "" {
 			// Hanya fungsi baca saldo yang keluar dari sini.
-			acct = account.New(indodax.NewAccountV2(cfg.APIURL, cfg.APIKey, cfg.APISecret).Balances, public.Prices)
+			acct = account.New(indodax.NewAccount(cfg.APIURL, cfg.APIKey, cfg.APISecret).Balances, market.Prices)
 		}
 	} else {
-		private := indodax.New(cfg.PublicURL, cfg.TapiURL, cfg.APIKey, cfg.APISecret)
-		private.SellTax, private.Gate = tax, gate
-		ex = private
+		trader := indodax.NewTrader(market, cfg.APIURL, cfg.APIKey, cfg.APISecret)
+		if err := checkKey(trader); err != nil {
+			return err
+		}
+		ex = trader
 	}
 
 	tg := notify.NewTelegram("https://api.telegram.org", cfg.TelegramToken, cfg.TelegramChatID)
@@ -109,5 +113,24 @@ func run() error {
 	go acct.Run(ctx)
 	eng.Run(ctx)
 	log.Print("bot berhenti dengan rapi")
+	return nil
+}
+
+// checkKey menolak key yang tidak bisa trading sebelum bot berjalan. Gangguan jaringan
+// tidak menghentikan bot, karena mungkin ada posisi yang harus dijaga stop loss.
+func checkKey(t *indodax.Trader) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	p, err := t.Permissions(ctx)
+	switch {
+	case exchange.Rejected(err):
+		return fmt.Errorf("API key ditolak: %w", err)
+	case err != nil:
+		log.Printf("izin API key belum bisa diperiksa: %v", err)
+	case !p.Trade:
+		return errors.New("API key tidak punya izin trading; aktifkan izin Spot Trading di https://indodax.com/trade_api")
+	case p.Withdraw || p.WithdrawFiat:
+		log.Print("PERHATIAN: API key ini bisa menarik dana. Bot tidak membutuhkannya; pakai key tanpa izin withdraw")
+	}
 	return nil
 }

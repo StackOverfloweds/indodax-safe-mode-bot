@@ -234,6 +234,12 @@ func FormatStep(v, step float64) string {
 	return strconv.FormatFloat(v, 'f', digits, 64)
 }
 
+var pairPattern = regexp.MustCompile(`^[a-z0-9]+_idr$`)
+
+// ValidPair memeriksa nama pair rupiah. Nama ini dipakai sebagai nama file, jadi nama
+// dari luar wajib diperiksa.
+func ValidPair(pair string) bool { return pairPattern.MatchString(pair) }
+
 // Coin mengembalikan kode koin dari pair, misalnya "btc" dari "btc_idr".
 func Coin(pair string) string {
 	coin, _, _ := strings.Cut(pair, "_")

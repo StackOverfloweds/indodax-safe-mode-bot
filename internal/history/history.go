@@ -29,6 +29,9 @@ func Path(dir, pair string, minutes int) string {
 
 // Load mengembalikan candle tertutup sejak from, mengunduh hanya yang belum ada.
 func Load(ctx context.Context, src Source, dir, pair string, minutes int, from time.Time) ([]exchange.Candle, error) {
+	if !exchange.ValidPair(pair) {
+		return nil, fmt.Errorf("nama pair tidak valid: %q", pair)
+	}
 	path := Path(dir, pair, minutes)
 	since, cs, err := read(path)
 	if err != nil {

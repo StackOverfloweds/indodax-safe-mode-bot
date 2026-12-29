@@ -178,7 +178,7 @@ func (c *Client) Markets(ctx context.Context) ([]exchange.Quote, error) {
 			Last, Buy, Sell number
 			Volume          number `json:"vol_idr"`
 		}
-		if strings.HasSuffix(pair, "_idr") && json.Unmarshal(raw, &r) == nil && r.Last > 0 {
+		if exchange.ValidPair(pair) && json.Unmarshal(raw, &r) == nil && r.Last > 0 {
 			out = append(out, exchange.Quote{Pair: pair, Last: float64(r.Last), Bid: float64(r.Buy), Ask: float64(r.Sell), Volume: float64(r.Volume)})
 		}
 	}

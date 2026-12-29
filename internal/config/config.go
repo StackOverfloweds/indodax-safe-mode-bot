@@ -7,12 +7,13 @@ import (
 	"math"
 	"net/url"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/joho/godotenv"
+
+	"safe-mode/internal/exchange"
 )
 
 // LiveConfirmation harus diisi pada LIVE_CONFIRM agar bot boleh memasang order sungguhan.
@@ -22,8 +23,6 @@ const LiveConfirmation = "SAYA_PAHAM_RISIKONYA"
 const DefaultPairs = "btc_idr,eth_idr,xrp_idr,doge_idr,bnb_idr,ada_idr,ltc_idr,sol_idr,trx_idr,link_idr"
 
 const minTokenLength = 24
-
-var pairPattern = regexp.MustCompile(`^[a-z0-9]+_idr$`)
 
 // Config berisi seluruh pengaturan bot.
 type Config struct {
@@ -177,7 +176,7 @@ func (r *reader) check(c *Config) {
 	}
 	seen := map[string]bool{}
 	for _, p := range c.Pairs {
-		if !pairPattern.MatchString(p) {
+		if !exchange.ValidPair(p) {
 			r.fail("TRADING_PAIRS: %q bukan pair IDR yang valid (contoh: btc_idr)", p)
 		}
 		if seen[p] {

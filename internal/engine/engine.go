@@ -50,8 +50,6 @@ const (
 	stepTimeout = 45 * time.Second
 )
 
-type Notifier interface{ Notify(msg string) }
-
 type Advisor interface {
 	Advise(ctx context.Context, cs []exchange.Candle) (advisor.Advice, error)
 }
@@ -80,7 +78,6 @@ type Engine struct {
 	cfg      Config
 	ex       exchange.Exchange
 	db       *store.Store
-	notifier Notifier
 	now      func() time.Time
 	evaluate func([]exchange.Candle) strategy.Signal
 
@@ -129,8 +126,8 @@ type memory struct {
 	updated   time.Time
 }
 
-func New(cfg Config, ex exchange.Exchange, db *store.Store, st store.State, n Notifier) (*Engine, error) {
-	e := &Engine{cfg: cfg, ex: ex, db: db, notifier: n, now: time.Now, evaluate: strategy.Evaluate,
+func New(cfg Config, ex exchange.Exchange, db *store.Store, st store.State) (*Engine, error) {
+	e := &Engine{cfg: cfg, ex: ex, db: db, now: time.Now, evaluate: strategy.Evaluate,
 		st: st, mem: map[string]*memory{}, chart: map[string][]exchange.Candle{}, ticks: map[string][]Tick{}}
 	e.selectPairs()
 	e.snap = Status{Mode: name(cfg), Timeframe: cfg.Timeframe, StartedAt: e.now(), Wallet: []Asset{},
@@ -301,14 +298,11 @@ func (e *Engine) report(pair string, err error) {
 	e.refreshSnapshot()
 }
 
-// say mencatat kejadian penting ke log, dashboard, dan Telegram.
+// say mencatat kejadian penting ke log dan dashboard.
 func (e *Engine) say(kind, pair, format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
 	log.Print(msg)
 	e.record(kind, pair, strings.TrimPrefix(msg, pair+": "))
-	if e.notifier != nil {
-		e.notifier.Notify("[" + e.cfg.Mode + "] " + msg)
-	}
 }
 
 func (e *Engine) stepPair(ctx context.Context, pair string) error {

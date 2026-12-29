@@ -174,7 +174,7 @@ dibuka ke jaringan, pasang reverse proxy HTTPS.
 | `internal/engine` | Siklus trading |
 | `internal/store` | State dan riwayat trade di `data/` |
 | `internal/api` | REST API untuk dashboard |
-| `internal/notify` | Telegram |
+| `internal/webclient` | Klien HTTP yang pulih setelah jaringan berpindah |
 | `internal/advisor` | Klien layanan prediksi |
 | `prediction_service` | Layanan prediksi deep learning (Python) |
 

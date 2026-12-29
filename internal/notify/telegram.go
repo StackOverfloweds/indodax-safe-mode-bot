@@ -7,10 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
 	"time"
+
+	"safe-mode/internal/webclient"
 )
 
 // Telegram mengirim pesan dari antrean di latar belakang.
@@ -27,7 +30,7 @@ func NewTelegram(baseURL, token, chatID string) *Telegram {
 		return nil
 	}
 	t := &Telegram{endpoint: baseURL + "/bot" + token + "/sendMessage", chatID: chatID,
-		http: &http.Client{Timeout: 10 * time.Second}, queue: make(chan string, 64), done: make(chan struct{})}
+		http: webclient.New(10*time.Second, true), queue: make(chan string, 64), done: make(chan struct{})}
 	go func() {
 		defer close(t.done)
 		for msg := range t.queue {
@@ -76,7 +79,11 @@ func (t *Telegram) send(msg string) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("HTTP %d", resp.StatusCode)
+		var r struct {
+			Description string `json:"description"`
+		}
+		json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&r) // tanpa alasan pun kodenya cukup
+		return fmt.Errorf("HTTP %d %.200q", resp.StatusCode, r.Description)
 	}
 	return nil
 }

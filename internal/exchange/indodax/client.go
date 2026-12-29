@@ -166,6 +166,31 @@ func (c *Client) Prices(ctx context.Context) (map[string]float64, error) {
 	return out, nil
 }
 
+// Markets mengembalikan semua pasar rupiah dari jawaban yang sama, dari yang paling ramai.
+func (c *Client) Markets(ctx context.Context) ([]exchange.Quote, error) {
+	all, err := c.allTickers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []exchange.Quote
+	for pair, raw := range all {
+		var r struct {
+			Last, Buy, Sell number
+			Volume          number `json:"vol_idr"`
+		}
+		if strings.HasSuffix(pair, "_idr") && json.Unmarshal(raw, &r) == nil && r.Last > 0 {
+			out = append(out, exchange.Quote{Pair: pair, Last: float64(r.Last), Bid: float64(r.Buy), Ask: float64(r.Sell), Volume: float64(r.Volume)})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Volume != out[j].Volume {
+			return out[i].Volume > out[j].Volume
+		}
+		return out[i].Pair < out[j].Pair
+	})
+	return out, nil
+}
+
 func (c *Client) Ticker(ctx context.Context, pair string) (exchange.Ticker, error) {
 	all, err := c.allTickers(ctx)
 	if err != nil {

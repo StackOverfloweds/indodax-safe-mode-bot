@@ -50,6 +50,26 @@ Yang bisa disimpulkan:
 Data 2025-2026 sudah terpakai. Perubahan strategi berikutnya harus dinilai pada data baru, misalnya
 simulasi berjalan mulai 2027.
 
+## Semua koin
+
+Pada 29 Desember 2026 strategi yang sama diuji di 392 koin rupiah yang riwayatnya cukup, sebagai satu
+dompet dengan nilai beli minimal Rp50.000. Angkanya rata-rata hasil per 6 bulan dari 10 periode yang
+saling tumpang tindih, Januari 2025 sampai Desember 2026. Slippage 0,1% sampai 1,5% menurut keramaian koin.
+
+| Koin yang boleh dibeli | Modal Rp50 ribu | Rp100 ribu | Rp250 ribu | Rp1 juta |
+|---|---|---|---|---|
+| 10 koin utama | -4,7% | +1,7% | +2,2% | -0,3% |
+| Semua koin | -14,1% | -41,1% | -61,5% | -57,1% |
+| **Utama + ramai (Rp500 jt/hari), stop maks 15%** | -1,3% | +2,1% | 0,0% | -1,1% |
+| Utama + ramai (Rp500 jt/hari), stop maks 20% | -10,4% | -7,5% | -4,9% | -3,3% |
+
+- Membeli semua koin merugi besar. Karena itu bot memakai saringan pada baris ketiga.
+- **Koin tambahan tidak terbukti menambah untung.** Hasilnya setara dengan 10 koin utama; bedanya masih
+  dalam batas kebetulan, dan saringannya dipilih dari data yang sama.
+- Dengan modal Rp50 ribu hanya ada sekitar 2 trade per 6 bulan, dan periode terburuknya -26,7%.
+- Koin yang sudah dihapus bursa tidak ikut diuji, sehingga hasil sebenarnya cenderung lebih buruk.
+- Pengujian ini memakai simulasi terpisah, bukan `make backtest`, yang menguji tiap koin dengan modal sendiri.
+
 ## Asumsi backtest
 
 - Sinyal dinilai saat candle tutup, dieksekusi pada pembukaan candle berikutnya.

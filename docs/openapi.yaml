@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Indodax Safe Mode Bot API
-  version: 1.4.0
+  version: 1.5.0
   description: Dipakai dashboard. Semua waktu berformat RFC 3339 kecuali disebutkan lain; semua nilai uang dalam IDR.
 servers:
   - url: http://127.0.0.1:8080
@@ -124,6 +124,17 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Account" }
         "401": { $ref: "#/components/responses/Error" }
+  /api/v1/scan:
+    get:
+      operationId: getScan
+      description: Penilaian semua koin rupiah dengan strategi bot. Pemindaian pertama butuh belasan menit.
+      responses:
+        "200":
+          description: Hasil terakhir
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Scan" }
+        "401": { $ref: "#/components/responses/Error" }
   /api/v1/recommendation:
     get:
       operationId: getRecommendation
@@ -207,6 +218,31 @@ components:
           type: array
           description: IDR dulu, lalu menurut nilai
           items: { $ref: "#/components/schemas/AccountAsset" }
+    Scan:
+      type: object
+      required: [mode, total, scanned, updated_at, coins]
+      properties:
+        mode: { type: string, enum: [trade, watch, "off"], description: "trade: bot boleh membeli koin yang lolos; watch: hanya ditampilkan" }
+        total: { type: integer, description: Jumlah koin rupiah di bursa }
+        scanned: { type: integer }
+        updated_at: { type: string, format: date-time }
+        coins:
+          type: array
+          description: Koin yang sudah dinilai, dari yang paling ramai
+          items: { $ref: "#/components/schemas/Coin" }
+    Coin:
+      type: object
+      required: [pair, last, volume, spread, stop_pct, gap, action, eligible, reason]
+      properties:
+        pair: { type: string }
+        last: { type: number }
+        volume: { type: number, description: Median rupiah per hari selama 30 hari }
+        spread: { type: number, description: Persen selisih harga jual dan beli }
+        stop_pct: { type: number, description: Jarak stop loss dari harga dalam persen }
+        gap: { type: number, description: Persen yang masih harus naik ke batas beli; negatif berarti sudah di atasnya }
+        action: { type: string, enum: [buy, sell, wait] }
+        eligible: { type: boolean, description: Boleh dibeli bot bila sinyal beli muncul }
+        reason: { type: string, description: Alasan tidak boleh dibeli }
     Recommendation:
       type: object
       required: [state, updated_at, capital, free, slot, min_capital, fits, items]
@@ -216,8 +252,8 @@ components:
         capital: { type: number, description: Seluruh rupiah di akun; koin pribadi tidak dihitung }
         free: { type: number }
         slot: { type: number, description: Jatah terbesar per koin }
-        min_capital: { type: number, description: Modal agar semua koin bisa dibeli; 0 bila belum diketahui }
-        fits: { type: integer, description: Jumlah koin terbanyak yang cocok untuk modal ini }
+        min_capital: { type: number, description: Modal terkecil untuk satu pembelian }
+        fits: { type: integer, description: Jumlah koin yang bisa dipegang sekaligus dengan modal ini }
         items:
           type: array
           description: Kosong sebelum saldo terbaca

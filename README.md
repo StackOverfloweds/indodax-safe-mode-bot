@@ -40,7 +40,7 @@ Semua pengaturan dijelaskan di [.env.example](.env.example).
 
 ## Cara kerja
 
-Strateginya mengikuti tren pada candle 4 jam di sepuluh koin likuid. Setiap beberapa detik, untuk tiap pair:
+Strateginya mengikuti tren pada candle 4 jam di sepuluh koin likuid, ditambah koin lain yang lolos [pemindai](#pemindai-semua-koin). Setiap beberapa detik, untuk tiap pair:
 
 1. Baca harga, cocokkan order yang sedang berjalan, baca saldo.
 2. **Punya posisi:** jual dengan market sell bila harga menyentuh stop loss, atau tren berakhir.
@@ -52,8 +52,22 @@ Strateginya mengikuti tren pada candle 4 jam di sepuluh koin likuid. Setiap bebe
 | Jual (tren berakhir) | Candle tutup di bawah harga terendah 10 hari |
 | Stop loss | 5 kali ATR (rentang gerak rata-rata) di bawah harga beli |
 
-Modal dibagi rata ke semua pair. Ukuran posisi dihitung agar stop loss merugikan sekitar 4% dari jatah
-pair itu; koin yang lebih bergejolak dibeli lebih sedikit. Sinyal jarang muncul: beberapa kali per koin per tahun.
+Modal dibagi rata menurut jumlah koin yang boleh dipegang: paling banyak 10, dan setiap jatah minimal
+Rp50.000 (modal Rp250.000 berarti 5 koin). Ukuran posisi dihitung agar stop loss merugikan sekitar 4%
+dari jatah koin itu, tetapi tidak pernah di bawah Rp50.000; koin yang lebih bergejolak dibeli lebih sedikit. Sinyal jarang muncul: beberapa kali per koin per tahun.
+
+### Pemindai semua koin
+
+Bot menilai semua koin rupiah di Indodax dengan strategi yang sama, setiap candle 4 jam tutup. Koin di
+luar daftar utama hanya boleh dibeli bila **semua** syarat ini terpenuhi:
+
+- transaksi minimal Rp500 juta per hari (median 30 hari),
+- jarak stop loss paling jauh 15% dari harga,
+- selisih harga beli dan jual paling lebar 1%,
+- riwayat harga minimal 200 hari dan pasarnya tidak dihentikan bursa.
+
+Saringan ini penting: tanpanya strategi yang sama rugi besar, lihat [docs/strategi.md](docs/strategi.md#semua-koin).
+`SCAN_COINS=watch` membuat bot hanya menampilkan, `off` mematikannya. Pemindaian pertama butuh belasan menit.
 
 ### Pengaman
 
@@ -71,6 +85,7 @@ Indodax mengizinkan 180 permintaan per menit untuk satu IP dan memblokir pelangg
 Selama diblokir bot tidak bisa membaca harga, **jadi stop loss tidak terpantau.** Pencegahannya:
 
 - Harga semua pair diambil dalam satu permintaan. Pemakaian normal sekitar 7 permintaan per menit.
+- Pemindai koin menunggu giliran di jatah yang sama, dan candle disimpan di `data/candles` agar tidak diunduh ulang.
 - Bot, backtest, dan `make data` berbagi satu jatah, maksimal 100 per menit, lewat `data/ratelimit`.
 - Bila tetap terblokir, bot berhenti meminta sampai waktunya habis (juga setelah restart), mengirim satu
   pemberitahuan, lalu melanjutkan dengan laju separuh selama satu jam.

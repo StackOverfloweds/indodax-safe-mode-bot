@@ -135,7 +135,7 @@ func (e *Engine) wallet(bal map[string]exchange.Balance) []Asset {
 func (e *Engine) slot(idr float64) float64 {
 	v := e.cfg.Policy.Modal
 	if v <= 0 {
-		v = e.equity(idr) / float64(len(e.cfg.Pairs))
+		v = e.equity(idr) / float64(max(1, e.cfg.Policy.Slots(e.equity(idr))))
 	}
 	return v * e.cfg.Policy.MaxPositionPct / 100
 }

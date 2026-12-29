@@ -54,7 +54,8 @@ func TestPlan(t *testing.T) {
 		"skala tidak membesar": {1_000_000, 1_000_000, 9, nil, 400_000},
 		"modal tetap":          {1_000_000, 1_000_000, 1, func(p *Policy, _ *strategy.Signal) { p.Modal = 500_000 }, 200_000},
 		"volatilitas rendah":   {1_000_000, 1_000_000, 1, func(_ *Policy, s *strategy.Signal) { s.ATR = 895_000 }, 1_000_000},
-		"terlalu kecil":        {40_000, 40_000, 1, nil, 0},
+		"dinaikkan ke minimum": {40_000, 40_000, 1, nil, 20_000},
+		"terlalu kecil":        {19_000, 19_000, 1, nil, 0},
 		"terlalu bergejolak":   {1e9, 1e9, 1, func(_ *Policy, s *strategy.Signal) { s.ATR = 90_000_000 }, 0},
 		"harga sudah lari":     {1e9, 1e9, 1, func(_ *Policy, s *strategy.Signal) { s.Close = 880_000_000 }, 0},
 		"skala nol":            {1e9, 1e9, 0, nil, 0},
@@ -114,20 +115,31 @@ func TestDailyLoss(t *testing.T) {
 	}
 }
 
-// Jatah minimum harus tepat di batas: sedikit di bawahnya Plan menolak.
-func TestMinShare(t *testing.T) {
-	tick := exchange.Ticker{Bid: 894_999_000, Ask: 895_000_000}
-	for _, atr := range []float64{895_000, 17_900_000, 60_000_000} {
-		sig := strategy.Signal{Ready: true, Close: tick.Ask, ATR: atr}
-		need := policy.MinShare(tick, sig, btc)
-		if _, why := policy.Plan(need*1.001, 1e12, tick, sig, 1, btc); why != "" {
-			t.Errorf("ATR %.0f: jatah %.0f ditolak: %s", atr, need, why)
-		}
-		if _, why := policy.Plan(need*0.95, 1e12, tick, sig, 1, btc); why == "" {
-			t.Errorf("ATR %.0f: jatah di bawah %.0f diterima", atr, need)
+func TestSlots(t *testing.T) {
+	p := Policy{MinModal: 50_000, MaxPositions: 10}
+	for equity, want := range map[float64]int{0: 0, 49_999: 0, 50_000: 1, 99_999: 1, 260_000: 5, 1e9: 10} {
+		if n := p.Slots(equity); n != want {
+			t.Errorf("%.0f: %d, mau %d", equity, n, want)
 		}
 	}
-	if n := policy.MinShare(tick, strategy.Signal{ATR: 90_000_000}, btc); n != 0 {
-		t.Error(n)
+	p.Modal = 200_000
+	if n := p.Slots(500_000); n != 2 {
+		t.Errorf("modal tetap: %d", n)
+	}
+}
+
+// Saldo Rp50.000 harus benar-benar bisa membeli, dan tidak lebih dari saldonya.
+func TestSmallCapital(t *testing.T) {
+	p := policy
+	p.MinModal, p.MaxPositions = 50_000, 10
+	tick := exchange.Ticker{Bid: 894_999_000, Ask: 895_000_000}
+	for atr, ok := range map[float64]bool{13_000_000: true, 26_000_000: true, 28_000_000: false} {
+		o, why := p.Plan(50_000, 50_000, tick, strategy.Signal{Ready: true, Close: tick.Ask, ATR: atr}, 1, btc)
+		if v := o.Price * o.Qty; (why == "") != ok || v > 50_000 || (ok && v < 49_900) {
+			t.Errorf("ATR %.0f: Rp%.0f (%s)", atr, v, why)
+		}
+	}
+	if _, why := p.Plan(50_000, 49_000, tick, strategy.Signal{Ready: true, Close: tick.Ask, ATR: 13_000_000}, 1, btc); why == "" {
+		t.Error("membeli di bawah nilai minimum")
 	}
 }

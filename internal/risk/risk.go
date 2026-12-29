@@ -17,6 +17,9 @@ const (
 	chaseATR = 0.5
 	// maxStop: koin yang butuh stop lebih jauh dari ini terlalu bergejolak untuk dibeli.
 	maxStop = 0.5
+	// raiseStop: posisi boleh dinaikkan ke MinModal hanya bila stop-nya sedekat ini, karena
+	// ruginya menjadi lebih besar dari RiskPct.
+	raiseStop = 0.15
 )
 
 type Policy struct {
@@ -26,6 +29,7 @@ type Policy struct {
 	MaxDailyLossPct           float64
 	Modal, MaxPositionPct     float64
 	MinModal                  float64
+	MaxPositions              int
 	BuyCooldown, SellCooldown time.Duration
 	EntryTTL                  time.Duration
 }
@@ -33,7 +37,7 @@ type Policy struct {
 func FromConfig(c *config.Config) Policy {
 	return Policy{
 		TakeProfitPct: c.TakeProfitPct, StopATR: c.StopATR, RiskPct: c.RiskPct, MaxDailyLossPct: c.MaxDailyLoss,
-		Modal: c.Modal, MaxPositionPct: c.MaxPositionPct, MinModal: c.MinModal,
+		Modal: c.Modal, MaxPositionPct: c.MaxPositionPct, MinModal: c.MinModal, MaxPositions: c.MaxPositions,
 		BuyCooldown: c.BuyCooldown, SellCooldown: c.SellCooldown, EntryTTL: c.EntryTTL,
 	}
 }
@@ -95,7 +99,12 @@ func (p Policy) Plan(share, free float64, t exchange.Ticker, s strategy.Signal, 
 	if p.Modal > 0 {
 		budget = p.Modal
 	}
-	budget = min(budget*p.MaxPositionPct/100*min(1, p.RiskPct/100/dist)*min(1, scale), free)
+	limit := budget * p.MaxPositionPct / 100
+	budget = limit * min(1, p.RiskPct/100/dist) * min(1, scale)
+	if budget < p.MinModal && limit >= p.MinModal && dist <= raiseStop {
+		budget = p.MinModal
+	}
+	budget = min(budget, free)
 	price := r.FloorPrice(t.Ask * (1 + entryCap))
 	if price < t.Ask {
 		price = t.Ask // kelipatan harga lebih besar dari entryCap
@@ -136,17 +145,8 @@ func (p Policy) Halted(d Day) bool {
 		-d.Realized >= d.StartEquity*p.MaxDailyLossPct/100
 }
 
-// MinShare adalah jatah terkecil yang masih menghasilkan order untuk koin ini, atau 0 bila
-// koin sedang tidak bisa dibeli berapa pun jatahnya.
-func (p Policy) MinShare(t exchange.Ticker, s strategy.Signal, r exchange.Rules) float64 {
-	if !exchange.Positive(t.Ask) || !exchange.Positive(s.ATR) {
-		return 0
-	}
-	dist := p.StopATR * s.ATR / t.Ask
-	if dist >= maxStop {
-		return 0
-	}
-	// Sedikit kelebihan menutup batas harga dan pembulatan jumlah koin.
-	need := max(p.MinModal, r.MinNotional*1.01, r.MinQty*t.Ask*(1+2*entryCap))
-	return need / (p.MaxPositionPct / 100 * min(1, p.RiskPct/100/dist))
+// Slots adalah jumlah koin yang boleh dipegang sekaligus. Modal kecil dibagi ke lebih
+// sedikit koin agar setiap pembelian mencapai MinModal; 0 bila satu pun belum cukup.
+func (p Policy) Slots(equity float64) int {
+	return max(0, min(p.MaxPositions, int(equity/max(p.MinModal, p.Modal))))
 }

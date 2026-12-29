@@ -22,6 +22,7 @@ import (
 	"safe-mode/internal/notify"
 	"safe-mode/internal/ratelimit"
 	"safe-mode/internal/risk"
+	"safe-mode/internal/scan"
 	"safe-mode/internal/store"
 )
 
@@ -86,6 +87,9 @@ func run() error {
 		ecfg.Advisor = advisor.New(cfg.DLURL)
 		log.Printf("prediksi deep learning dari %s, mengatur ukuran posisi: %t", cfg.DLURL, cfg.DLSizing)
 	}
+	scanner := scan.New(scan.Config{Mode: cfg.ScanMode, Dir: cfg.DataDir, Timeframe: cfg.Timeframe, StopATR: cfg.StopATR,
+		MinVolume: cfg.ScanVolume, Core: cfg.Pairs}, market)
+	ecfg.Candidates = scanner.Candidates
 	eng, err := engine.New(ecfg, ex, db, state, tg)
 	if err != nil {
 		return err
@@ -94,6 +98,7 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	log.Printf("mode %s, pair %v, candle %d menit, stop %.1f ATR, risiko %.1f%% per posisi", cfg.Mode(), cfg.Pairs, cfg.Timeframe, cfg.StopATR, cfg.RiskPct)
+	log.Printf("pemindai semua koin: %s, nilai beli minimal Rp%.0f, paling banyak %d koin", cfg.ScanMode, cfg.MinModal, cfg.MaxPositions)
 	if cfg.Timeframe != 240 {
 		log.Print("PERHATIAN: strategi hanya diuji pada candle 240 menit")
 	}
@@ -103,7 +108,7 @@ func run() error {
 	if cfg.APIToken == "" {
 		log.Print("API dashboard nonaktif karena API_TOKEN kosong")
 	} else {
-		done, err := api.Serve(ctx, cfg.APIAddr, api.Handler(eng, acct.Snapshot, cfg.APIToken, cfg.CORSOrigins))
+		done, err := api.Serve(ctx, cfg.APIAddr, api.Handler(eng, acct.Snapshot, scanner.Result, cfg.APIToken, cfg.CORSOrigins))
 		if err != nil {
 			return err
 		}
@@ -111,6 +116,7 @@ func run() error {
 		log.Printf("API dashboard di http://%s", cfg.APIAddr)
 	}
 	go acct.Run(ctx)
+	go scanner.Run(ctx)
 	eng.Run(ctx)
 	log.Print("bot berhenti dengan rapi")
 	return nil

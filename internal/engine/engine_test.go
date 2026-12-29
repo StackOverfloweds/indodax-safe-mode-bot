@@ -156,7 +156,7 @@ func (r *rig) restart() {
 	}
 	r.ex = &faulty{Exchange: px}
 	r.e, err = New(Config{Mode: "paper", Pairs: []string{pair}, Timeframe: 15, Interval: time.Second,
-		Policy: risk.Policy{TakeProfitPct: 7, StopATR: 5, RiskPct: 4, MaxDailyLossPct: 5, MaxPositionPct: 100, MinModal: 20000,
+		Policy: risk.Policy{TakeProfitPct: 7, StopATR: 5, RiskPct: 4, MaxDailyLossPct: 5, MaxPositionPct: 100, MinModal: 20000, MaxPositions: 1,
 			BuyCooldown: 2 * time.Minute, SellCooldown: 2 * time.Minute, EntryTTL: 15 * time.Minute}}, r.ex, db, st, nil)
 	if err != nil {
 		r.t.Fatal(err)
@@ -571,15 +571,50 @@ func TestShutdownCancelsEntries(t *testing.T) {
 	}
 }
 
-func TestRemovedPairWithPositionIsRefused(t *testing.T) {
+// Posisi di koin luar daftar tetap dijaga stop loss, lalu koinnya dilepas setelah terjual.
+func TestHeldPairOutsideConfigIsGuarded(t *testing.T) {
 	r := newRig(t)
 	r.buy()
 	db, st, err := store.Open(r.dir, "paper")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := New(Config{Pairs: []string{"eth_idr"}}, r.ex, db, st, nil); err == nil {
-		t.Error("posisi btc_idr akan terlupakan")
+	cfg := r.e.cfg
+	cfg.Pairs = []string{"eth_idr"}
+	e, err := New(cfg, r.ex, db, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.now, e.evaluate = r.e.now, r.e.evaluate
+	r.mkt.bid = 940_000
+	e.Step(context.Background())
+	if e.st.Pairs[pair].Position != nil || len(e.Trades()) != 1 {
+		t.Fatalf("posisi tidak dijaga: %+v", e.st.Pairs[pair])
+	}
+	e.Step(context.Background())
+	if ps := e.Status().Pairs; len(ps) != 1 || ps[0].Pair != "eth_idr" {
+		t.Errorf("%+v", ps)
+	}
+	if _, ok := e.Candles(pair); ok {
+		t.Error("grafik koin lama tertinggal")
+	}
+}
+
+func TestCandidateIsBoughtAndSlotsLimited(t *testing.T) {
+	r := newRig(t)
+	cands := []string{pair}
+	r.e.cfg.Pairs, r.e.cfg.Candidates = nil, func() []string { return cands }
+	r.e.Step(context.Background())
+	if r.e.st.Pairs[pair].Position == nil {
+		t.Fatalf("kandidat tidak dibeli: %+v", r.e.Status().Pairs)
+	}
+	// Kandidat hilang, tetapi posisinya tetap dipantau; slot penuh menolak koin kedua.
+	cands = []string{"eth_idr"}
+	r.now = r.now.Add(5 * time.Second)
+	r.e.Step(context.Background())
+	ps := r.e.Status().Pairs
+	if len(ps) != 2 || ps[0].Pair != pair || ps[0].Position == nil || !strings.Contains(ps[1].Note, "sudah memegang 1 koin") {
+		t.Errorf("%+v", ps)
 	}
 }
 

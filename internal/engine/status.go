@@ -72,9 +72,9 @@ func (e *Engine) publish(bal map[string]exchange.Balance) {
 }
 
 func (e *Engine) refreshSnapshot() {
-	pairs := make([]PairStatus, 0, len(e.cfg.Pairs))
+	pairs := make([]PairStatus, 0, len(e.pairs))
 	rules := map[string]exchange.Rules{}
-	for _, name := range e.cfg.Pairs {
+	for _, name := range e.pairs {
 		p, m := e.st.Pairs[name], e.mem[name]
 		s := PairStatus{Pair: name, Last: m.ticker.Last, Bid: m.ticker.Bid, Ask: m.ticker.Ask,
 			High24h: m.ticker.High, Low24h: m.ticker.Low, Signal: m.signal, Advice: m.advice, Entries: []EntryStatus{},

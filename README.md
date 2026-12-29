@@ -99,18 +99,24 @@ yang sama tidak ikut terhitung.
 - Stop loss dieksekusi sebagai market sell, jadi harga jual bisa lebih buruk dari batasnya.
 - Simulasi selalu mengisi order secara penuh dan mengabaikan kedalaman pasar.
 
-## Deep learning (opsional)
+## Agen yang belajar sendiri (opsional)
 
-[prediction_service](prediction_service/README.md) memperkirakan gejolak harga 7 hari ke depan.
-Hasilnya ditampilkan di API dashboard. Dengan `DL_SIZING=true` prediksi juga boleh mengecilkan
-pembelian sampai separuhnya, tetapi di backtest ini tidak memperbaiki hasil, jadi bawaannya mati.
-Stop loss dan exit tidak pernah bergantung pada layanan ini.
+[prediction_service](prediction_service/README.md) menjalankan agen reinforcement learning. Agen menilai
+sendiri kapan membeli, menahan, dan menjual koin utama, lalu belajar dari akibatnya setiap minggu.
 
 ```bash
-make setup-dl  # Python dan TensorFlow
-make data      # candle sejak 2019
-make train     # melatih model; selanjutnya make start ikut menjalankan layanannya
+make setup-dl  # Python dan pustakanya
+make train-rl  # unduh riwayat dan latih agen, sekitar 5 menit
+make restart
 ```
+
+- **Simulasi:** keputusan agen langsung dijalankan (`RL_MODE=decide`).
+- **Live:** hanya bila agen lulus syarat. Saat ini belum, jadi bot tetap memakai strategi tren.
+- Stop loss, ukuran posisi, jumlah koin, dan batas rugi harian selalu ditentukan bot, bukan agen.
+- Pada 2025-2026 agen menghasilkan +7,7% dibanding +2,0% dari strategi tren, tetapi penurunan
+  terdalamnya 14,8% dibanding 6,9%. Belum terbukti lebih baik.
+
+Model prediksi gejolak (`make train`) tetap tersedia sebagai informasi tambahan.
 
 ## Dashboard
 

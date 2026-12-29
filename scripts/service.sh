@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mengelola proses bot dan layanan prediksi. Dipanggil lewat Makefile.
+# Mengelola proses bot dan layanan agen. Dipanggil lewat Makefile.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
@@ -55,18 +55,18 @@ halt() { # nama, label, batas detik
 
 start_dl() {
 	pid dl >/dev/null && return
-	[ -x "$DL_DIR/.venv/bin/python" ] && [ -f "$DL_DIR/model/meta.json" ] || return 1
+	[ -x "$DL_DIR/.venv/bin/python" ] && { [ -f "$DL_DIR/model/agent.npz" ] || [ -f "$DL_DIR/model/meta.json" ]; } || return 1
 	rotate data/dl.log
 	DL_PORT=$DL_PORT launch dl data/dl.log "$ROOT/$DL_DIR/.venv/bin/python" "$dl_cmd"
 	for ((i = 0; i < 100; i++)); do
 		alive dl || break
 		if curl -sf -m 2 "http://127.0.0.1:$DL_PORT/health" >/dev/null; then
-			echo "layanan prediksi berjalan (PID $(pid dl))"
+			echo "layanan agen berjalan (PID $(pid dl))"
 			return
 		fi
 		sleep 0.3
 	done
-	echo "layanan prediksi gagal berjalan, bot berjalan tanpanya; lihat data/dl.log" >&2
+	echo "layanan agen gagal berjalan, bot berjalan tanpanya; lihat data/dl.log" >&2
 	return 1
 }
 
@@ -88,7 +88,7 @@ start() {
 			echo "bot gagal berjalan:" >&2
 			tail -n +"$from" data/bot.log >&2
 			rm -f "$RUN/bot.pid"
-			halt dl "layanan prediksi" 10 >&2
+			halt dl "layanan agen" 10 >&2
 			exit 1
 		fi
 	done
@@ -103,7 +103,7 @@ status() {
 	else
 		echo "bot: berhenti"
 	fi
-	if p=$(pid dl); then echo "layanan prediksi: berjalan (PID $p)"; else echo "layanan prediksi: berhenti"; fi
+	if p=$(pid dl); then echo "layanan agen: berjalan (PID $p)"; else echo "layanan agen: berhenti"; fi
 	local next blocked slow left
 	if read -r next blocked slow 2>/dev/null <data/ratelimit; then
 		left=$((blocked / 1000 - $(date +%s)))
@@ -160,7 +160,7 @@ venv() {
 	else
 		.venv/bin/python -m pip install -q -r requirements.txt
 	fi
-	echo "Python siap. Berikutnya: make data, lalu make train"
+	echo "Python siap. Berikutnya: make train-rl"
 }
 
 case "${1:-}" in
@@ -170,7 +170,7 @@ venv) venv ;;
 start) start ;;
 stop)
 	halt bot bot 90
-	halt dl "layanan prediksi" 10
+	halt dl "layanan agen" 10
 	;;
 status) status ;;
 *) echo "pemakaian: scripts/service.sh env|token|venv|start|stop|status" >&2; exit 2 ;;

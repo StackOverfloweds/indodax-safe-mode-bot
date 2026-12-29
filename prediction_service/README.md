@@ -1,4 +1,86 @@
-# Layanan prediksi
+# Layanan agen dan prediksi
+
+Dua bagian yang berdiri sendiri:
+
+- **Agen reinforcement learning** memutuskan kapan membeli, menahan, dan menjual, dan terus belajar.
+- **Model prediksi gejolak** (GRU) hanya memberi informasi; lihat [bagian bawah](#model-prediksi-gejolak).
+
+## Agen
+
+| | |
+|---|---|
+| Yang dilihat | 16 ukuran dari candle 4 jam: gerak 1 sampai 90 hari, tren 200 hari, posisi di rentang harga, gejolak, volume |
+| Tindakan | Memegang koin atau tidak, dinilai setiap candle tutup |
+| Imbalan | Untung atau rugi dalam satuan ATR, dikurangi biaya, slippage, dan pajak |
+| Algoritma | Double Q-learning dengan 10 jaringan kecil; keputusan diambil dari rata-ratanya |
+
+Agen membeli bila perkiraan keuntungan memegang melebihi biaya beli, dan menjual bila perkiraan
+ruginya melebihi biaya jual. **Stop loss, ukuran posisi, jumlah koin, dan batas rugi harian tetap
+ditentukan bot Go**, dan agen hanya memutuskan koin di `TRADING_PAIRS`.
+
+### Cara belajar
+
+1. Pelatihan awal memakai riwayat sampai akhir 2022.
+2. Setelah itu agen maju minggu demi minggu: **memutuskan dulu, keputusannya dicatat, baru belajar.**
+   Jadi seluruh rapornya berasal dari data yang belum pernah dilihatnya.
+3. Saat layanan berjalan, langkah yang sama diteruskan dengan candle baru yang dikumpulkan bot.
+
+Agen belajar seminggu sekali dari seluruh riwayat, bukan setiap hari dari data terbaru. Pada data
+2022-2024, belajar cepat dari data terbaru **memperburuk hasil di 12 dari 12 percobaan**: agen
+melupakan pelajaran lama.
+
+### Hasil
+
+Portofolio 10 koin dengan stop loss dan ukuran posisi bot, setelah biaya. Pengaturan dipilih dari data
+sampai 2024; 2025-2026 dibuka sekali setelah pengaturan dan syarat kelulusan dikunci.
+
+| Tahun | Agen | Strategi tren | Drawdown agen | Drawdown tren |
+|---|---|---|---|---|
+| 2023 | +29,4% | +22,1% | 9,1% | 8,6% |
+| 2024 | +31,9% | +37,2% | 15,9% | 14,4% |
+| 2025 | -1,7% | -1,9% | 10,7% | 6,4% |
+| 2026 | +7,8% | +3,9% | 10,3% | 3,5% |
+| **2025-2026** | **+7,7%** | +2,0% | **14,8%** | 6,9% |
+
+- Agen sedikit lebih untung, tetapi risikonya sekitar dua kali lipat. Belum bisa disebut lebih baik.
+- Hasilnya berubah cukup besar bila pelatihan diulang dengan bilangan acak lain.
+- Koin dipilih dari yang likuid sekarang, sehingga hasil masa lalu cenderung terlihat lebih bagus.
+
+### Syarat mode live
+
+Agen baru boleh memutuskan dengan uang sungguhan bila, pada catatan dua tahun terakhir, ia untung di
+masing-masing tahun **dan** Sharpe-nya tidak kalah dari strategi tren. Saat ini **belum lulus**, karena
+masih rugi di tahun pertama. Syarat dihitung ulang setiap kali agen belajar; izinnya juga bisa dicabut.
+
+### Bila ada gangguan
+
+- Stop loss diperiksa sebelum agen ditanya, sehingga tidak pernah menunggu.
+- Agen tidak menjawab 10 menit setelah candle tutup: bot kembali ke strategi tren.
+- Belajar gagal atau datanya terpotong: agen lama tetap dipakai dan izin mode live dicabut.
+
+## Menjalankan
+
+Dari folder utama repo (butuh Python 3.11-3.13 atau `uv`):
+
+```bash
+make setup-dl
+make train-rl  # mengunduh candle lalu melatih agen, sekitar 5 menit
+make restart   # menjalankan layanan ini bersama bot dan mengisi DL_URL
+```
+
+`RL_MODE=watch` membuat agen hanya menampilkan pendapatnya. Pemindai koin (`SCAN_COINS`) harus menyala
+agar agen mendapat candle baru.
+
+| Alamat | Guna |
+|---|---|
+| `GET /health` | Keadaan layanan |
+| `POST /v1/decide` | Keputusan agen beserta alasannya |
+| `GET /v1/agent` | Rapor dan perkembangan belajar |
+| `POST /v1/predict` | Prediksi gejolak |
+
+Kedua `POST` menerima `{"candles": [[time, open, high, low, close, volume], ...]}` minimal 1260 candle tertutup.
+
+## Model prediksi gejolak
 
 Model GRU + Conv1D (rata-rata tiga model) yang membaca 60 candle 4 jam terakhir dan memperkirakan:
 
@@ -9,7 +91,7 @@ Model GRU + Conv1D (rata-rata tiga model) yang membaca 60 candle 4 jam terakhir 
 
 Prediksi tidak pernah memicu beli atau jual, dan tidak pernah memengaruhi stop loss.
 
-## Hasil
+### Hasil prediksi
 
 Dilatih sampai 2022. *Skill* adalah pengurangan galat dibanding tebakan sederhana (0 = tidak lebih baik).
 
@@ -37,16 +119,9 @@ Karena itu `DL_SIZING` bawaannya `false`.
 Syarat kelayakan mula-mula hanya memakai 2024. Setelah pelatihan pertama syaratnya diperketat menjadi
 harus lolos di 2023 dan 2024, karena model arah sempat lolos padahal gagal di tahun lain.
 
-## Menjalankan
-
-Dari folder utama repo (butuh Python 3.11-3.13 atau `uv`):
+### Melatih
 
 ```bash
-make setup-dl
 make data
 make train     # beberapa menit, menyimpan ke prediction_service/model
-make start     # menjalankan layanan ini bersama bot dan mengisi DL_URL
 ```
-
-`GET /health` menampilkan versi dan laporan model. `POST /v1/predict` menerima
-`{"candles": [[time, open, high, low, close, volume], ...]}` minimal 1260 candle tertutup.

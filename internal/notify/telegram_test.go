@@ -39,3 +39,15 @@ func TestNilIsSafe(t *testing.T) {
 	tg.Notify("x")
 	tg.Close(context.Background())
 }
+
+func TestErrorTellsReason(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(400)
+		io.WriteString(w, `{"ok":false,"description":"Bad Request: chat not found"}`)
+	}))
+	defer srv.Close()
+	tg := &Telegram{endpoint: srv.URL, http: srv.Client()}
+	if err := tg.send("x"); err == nil || !strings.Contains(err.Error(), "chat not found") {
+		t.Errorf("err=%v", err)
+	}
+}

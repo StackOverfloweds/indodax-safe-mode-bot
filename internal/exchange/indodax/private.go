@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"safe-mode/internal/exchange"
+	"safe-mode/internal/webclient"
 )
 
 const (
@@ -36,11 +37,10 @@ type private struct {
 }
 
 func newPrivate(baseURL, key, secret string) *private {
-	return &private{url: strings.TrimRight(baseURL, "/"), key: key, secret: secret, http: &http.Client{
-		Timeout: 10 * time.Second,
-		// Key tidak boleh ikut terkirim ke alamat lain.
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	c := webclient.New(10*time.Second, false) // order tidak boleh lewat sambungan yang mungkin sudah mati
+	// Key tidak boleh ikut terkirim ke alamat lain.
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &private{url: strings.TrimRight(baseURL, "/"), key: key, secret: secret, http: c}
 }
 
 func sign(secret, payload string) string {

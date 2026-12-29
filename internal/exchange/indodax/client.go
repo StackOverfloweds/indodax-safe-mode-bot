@@ -17,6 +17,7 @@ import (
 
 	"safe-mode/internal/exchange"
 	"safe-mode/internal/ratelimit"
+	"safe-mode/internal/webclient"
 )
 
 const (
@@ -61,7 +62,7 @@ var _ exchange.MarketData = (*Client)(nil)
 func New(publicURL string) *Client {
 	return &Client{
 		publicURL: strings.TrimRight(publicURL, "/"),
-		http:      &http.Client{Timeout: 10 * time.Second},
+		http:      webclient.New(10*time.Second, true),
 		rules:     map[string]cachedRules{},
 		Gate:      ratelimit.New(""),
 	}
@@ -101,6 +102,7 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
+		c.http.CloseIdleConnections() // sambungan lain ke jaringan lama juga mati
 		return err
 	}
 	defer resp.Body.Close()

@@ -213,6 +213,8 @@ func (s *shared) session(parent context.Context, m string) (left int, began bool
 func canTrade(ctx context.Context, t *indodax.Trader) error {
 	p, err := t.Permissions(ctx)
 	switch {
+	case exchange.Late(err):
+		return errors.New("jaringan ke Indodax terlalu lambat, coba lagi")
 	case exchange.Rejected(err):
 		return errors.New("key ditolak Indodax")
 	case err != nil:
@@ -230,7 +232,7 @@ func checkKey(t *indodax.Trader) error {
 	defer cancel()
 	p, err := t.Permissions(ctx)
 	switch {
-	case exchange.Rejected(err):
+	case exchange.Rejected(err) && !exchange.Late(err):
 		return fmt.Errorf("API key ditolak: %w", err)
 	case err != nil:
 		log.Printf("izin API key belum bisa diperiksa: %v", err)

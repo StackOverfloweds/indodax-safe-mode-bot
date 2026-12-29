@@ -279,3 +279,31 @@ func TestPrivateErrorsAndLimits(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// Permintaan yang terlambat sampai diulang dengan cap waktu baru dan ID order yang sama.
+func TestLateRequestIsResent(t *testing.T) {
+	late := answer{400, `{"code":-1021,"msg":"Invalid timestamp. Timestamp for this request is outside of the recvWindow."}`}
+	tr, calls := v2(t, map[string][]answer{"POST order": {late, late, {200, placed}}})
+	if _, err := tr.Place(ctx, buyOrder); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, c := range *calls {
+		seen[c.form.Get("timestamp")] = true
+		if c.form.Get("newClientOrderId") != buyOrder.ClientID {
+			t.Errorf("ID order berubah: %v", c.form)
+		}
+	}
+	if len(*calls) != 3 || len(seen) != 3 {
+		t.Errorf("%d kiriman, %d cap waktu", len(*calls), len(seen))
+	}
+	tr, calls = v2(t, map[string][]answer{"GET account": {late}})
+	if _, err := tr.Balances(ctx); !exchange.Late(err) || !exchange.Rejected(err) || len(*calls) != lateTries {
+		t.Errorf("%v setelah %d kiriman", err, len(*calls))
+	}
+	// Penolakan lain tidak pernah diulang.
+	tr, calls = v2(t, one("POST order", 400, `{"code":-2010,"msg":"Insufficient balance"}`))
+	if _, err := tr.Place(ctx, buyOrder); err == nil || exchange.Late(err) || len(*calls) != 1 {
+		t.Errorf("%v setelah %d kiriman", err, len(*calls))
+	}
+}

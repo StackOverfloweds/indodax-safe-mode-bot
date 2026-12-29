@@ -20,7 +20,6 @@ import (
 	"safe-mode/internal/exchange/indodax"
 	"safe-mode/internal/exchange/paper"
 	"safe-mode/internal/mode"
-	"safe-mode/internal/notify"
 	"safe-mode/internal/outlook"
 	"safe-mode/internal/ratelimit"
 	"safe-mode/internal/risk"
@@ -56,17 +55,11 @@ func run() error {
 		return err
 	}
 
-	tg := notify.NewTelegram("https://api.telegram.org", cfg.TelegramToken, cfg.TelegramChatID)
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		tg.Close(ctx)
-	}()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	// Pemindai dan peringkat tidak bergantung pada mode, jadi tidak diulang saat berganti.
-	sh := &shared{cfg: cfg, market: market, modes: modes, tg: tg, agent: advisor.NewAgent(cfg.DLURL), rl: cfg.RLMode}
+	sh := &shared{cfg: cfg, market: market, modes: modes, agent: advisor.NewAgent(cfg.DLURL), rl: cfg.RLMode}
 	if cfg.DLURL == "" || cfg.Timeframe != 240 {
 		sh.rl = "off"
 	}
@@ -99,7 +92,6 @@ func run() error {
 			break
 		}
 		log.Printf("mode diganti: %s -> %s", now, next)
-		tg.Notify(fmt.Sprintf("mode bot diganti: %s -> %s", now, next))
 		last = now
 	}
 	log.Print("bot berhenti dengan rapi")
@@ -111,7 +103,6 @@ type shared struct {
 	cfg     *config.Config
 	market  *indodax.Client
 	modes   *mode.Switch
-	tg      *notify.Telegram
 	agent   *advisor.Agent
 	rl      string
 	scanner *scan.Scanner
@@ -165,7 +156,7 @@ func (s *shared) session(parent context.Context, m string) (left int, began bool
 	}
 	report := advisor.NewMonitor(s.rl, cfg.DryRun, s.agent)
 	log.Printf("agen reinforcement learning: %s", s.rl)
-	eng, err := engine.New(ecfg, ex, db, state, s.tg)
+	eng, err := engine.New(ecfg, ex, db, state)
 	if err != nil {
 		return 0, false, err
 	}

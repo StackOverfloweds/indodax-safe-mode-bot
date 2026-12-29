@@ -158,7 +158,7 @@ func (r *rig) restart() {
 	r.ex = &faulty{Exchange: px}
 	r.e, err = New(Config{Mode: "paper", Pairs: []string{pair}, Timeframe: 15, Interval: time.Second,
 		Policy: risk.Policy{TakeProfitPct: 7, StopATR: 5, RiskPct: 4, MaxDailyLossPct: 5, MaxPositionPct: 100, MinModal: 20000, MaxPositions: 1,
-			BuyCooldown: 2 * time.Minute, SellCooldown: 2 * time.Minute, EntryTTL: 15 * time.Minute}}, r.ex, db, st, nil)
+			BuyCooldown: 2 * time.Minute, SellCooldown: 2 * time.Minute, EntryTTL: 15 * time.Minute}}, r.ex, db, st)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -582,7 +582,7 @@ func TestHeldPairOutsideConfigIsGuarded(t *testing.T) {
 	}
 	cfg := r.e.cfg
 	cfg.Pairs = []string{"eth_idr"}
-	e, err := New(cfg, r.ex, db, st, nil)
+	e, err := New(cfg, r.ex, db, st)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -776,26 +776,29 @@ func TestRejectedResendEventuallyRetries(t *testing.T) {
 	r.wantTrade(risk.StopLoss)
 }
 
-type inbox struct{ msgs []string }
-
-func (b *inbox) Notify(m string) { b.msgs = append(b.msgs, m) }
-
 func TestBlockedIPAlertsOnce(t *testing.T) {
 	r := newRig(t)
 	r.buy()
-	box := &inbox{}
-	r.e.notifier = box
+	before := len(r.e.events)
+	alerts := func() (out []Event) {
+		for _, ev := range r.e.events[before:] {
+			if ev.Kind != "scan" { // catatan rutin
+				out = append(out, ev)
+			}
+		}
+		return out
+	}
 	err := fmt.Errorf("ticker: %w", &exchange.BlockedError{Until: time.Now().Add(time.Hour)})
 	for range 30 {
 		r.e.report(pair, err)
 	}
-	if len(box.msgs) != 1 || r.status().Error == "" {
-		t.Errorf("%d pemberitahuan: %q", len(box.msgs), box.msgs)
+	if len(alerts()) != 1 || r.status().Error == "" {
+		t.Errorf("%d pemberitahuan: %v", len(alerts()), alerts())
 	}
 	r.step(1_000_000)
 	r.wantPosition(true)
-	if len(box.msgs) != 2 {
-		t.Errorf("akhir blokir tidak diberitahukan: %q", box.msgs)
+	if len(alerts()) != 2 {
+		t.Errorf("akhir blokir tidak diberitahukan: %v", alerts())
 	}
 }
 

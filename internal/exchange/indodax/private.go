@@ -22,6 +22,8 @@ import (
 const (
 	privateGap   = 100 * time.Millisecond
 	privateBlock = 6 * time.Second
+	// lateTries: pengiriman bila jaringan lambat membuat cap waktu kedaluwarsa.
+	lateTries = 3
 )
 
 // private mengirim permintaan bertanda tangan ke Trade API v2.
@@ -47,10 +49,21 @@ func sign(secret, payload string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// do mengembalikan *exchange.APIError hanya bila bursa pasti menolak. Semua kegagalan
+// do mengirim permintaan, dan mengulangnya dengan cap waktu baru bila terlambat sampai.
+// Order aman diulang: yang terlambat tidak diproses, dan ID-nya tetap sama.
+func (p *private) do(ctx context.Context, method, path string, params url.Values, out any) (err error) {
+	for range lateTries {
+		if err = p.send(ctx, method, path, params, out); !exchange.Late(err) || ctx.Err() != nil {
+			break
+		}
+	}
+	return err
+}
+
+// send mengembalikan *exchange.APIError hanya bila bursa pasti menolak. Semua kegagalan
 // lain berarti permintaan mungkin sudah diproses. Isi respons tidak pernah dimasukkan
 // ke error karena bisa memuat data akun.
-func (p *private) do(ctx context.Context, method, path string, params url.Values, out any) error {
+func (p *private) send(ctx context.Context, method, path string, params url.Values, out any) error {
 	name := method + " " + path
 	p.mu.Lock()
 	defer p.mu.Unlock()

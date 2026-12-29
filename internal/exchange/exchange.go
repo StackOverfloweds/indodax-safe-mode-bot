@@ -148,6 +148,13 @@ func Rejected(err error) bool {
 	return errors.Is(err, ErrInvalidOrder) || errors.As(err, &api)
 }
 
+// Late bernilai true bila bursa menolak karena permintaan terlambat sampai. Permintaannya
+// pasti tidak diproses, dan ini bukan tanda API key salah.
+func Late(err error) bool {
+	var api *APIError
+	return errors.As(err, &api) && api.Code == "-1021"
+}
+
 // NotFound bernilai true hanya bila bursa menyatakan order tidak ada. Penolakan lain,
 // misalnya batas request atau kredensial, bukan bukti bahwa order tidak ada.
 // Jawaban yang tidak dikenal membuat bot menunggu dan memberi tahu, bukan melupakan order.

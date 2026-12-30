@@ -243,7 +243,7 @@ func TestChangeMode(t *testing.T) {
 		return w
 	}
 	ok := "Bearer " + token
-	if w := post(`{"mode":"live","confirm":"UANG SUNGGUHAN"}`, "Bearer salah"); w.Code != 401 || m.to != "" {
+	if w := post(`{"mode":"live","confirm":"SAYA PAHAM RESIKONYA"}`, "Bearer salah"); w.Code != 401 || m.to != "" {
 		t.Errorf("tanpa token: %d", w.Code)
 	}
 	for body, code := range map[string]int{"": 400, "x": 400, `{"mode":"` + strings.Repeat("a", 2000) + `"}`: 400, `{"mode":"live"}`: 409} {
@@ -251,7 +251,7 @@ func TestChangeMode(t *testing.T) {
 			t.Errorf("%.20s: %d %s", body, w.Code, w.Body)
 		}
 	}
-	if w := post(`{"mode":"live","confirm":"UANG SUNGGUHAN"}`, ok); w.Code != 200 || m.to != "live" || !strings.Contains(w.Body.String(), `"next":"live"`) {
+	if w := post(`{"mode":"live","confirm":"SAYA PAHAM RESIKONYA"}`, ok); w.Code != 200 || m.to != "live" || !strings.Contains(w.Body.String(), `"next":"live"`) {
 		t.Errorf("%d %s", w.Code, w.Body)
 	}
 }

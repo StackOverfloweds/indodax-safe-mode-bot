@@ -31,8 +31,8 @@ membacanya tiap menit; selama simulasi tidak ada order yang dikirim. Pakai key
 
 ### Mode live
 
-Memasang order dengan uang sungguhan. Isi `API_KEY`, `API_SECRET`, dan
-`LIVE_CONFIRM=SAYA_PAHAM_RISIKONYA`, lalu pilih mode ini dari dashboard. Tanpa konfirmasi itu mode ini terkunci. Jangan aktifkan
+Memasang order dengan uang sungguhan. Isi `API_KEY` dan `API_SECRET`, pilih mode ini dari dashboard, lalu
+ketik `SAYA PAHAM RESIKONYA`. Jangan aktifkan
 izin withdraw pada API key. Key-nya dari
 [Trade API v2](https://indodax.com/trade_api) dengan izin Reading dan Spot Trading; key API lama tidak berlaku.
 
@@ -44,7 +44,8 @@ izin withdraw pada API key. Key-nya dari
 | Simulasi | Membeli dan menjual dengan saldo virtual |
 | Uang sungguhan | Memasang order asli di Indodax |
 
-- Mode uang sungguhan butuh `LIVE_CONFIRM` di `.env`, API key yang terbukti bisa trading, dan kalimat konfirmasi yang diketik.
+- Mode uang sungguhan butuh API key yang terbukti bisa trading dan kalimat konfirmasi yang diketik. `LIVE_CONFIRM` di
+  `.env` hanya dipakai bila bot langsung dimulai dengan `DRY_RUN=false`.
 - Mode uang sungguhan tidak bisa ditinggalkan selama bot masih punya posisi atau order, karena stop loss dijaga bot.
 - **Pilihan bertahan setelah restart**, termasuk uang sungguhan. `DRY_RUN` hanya menentukan mode awal; mengubahnya
   di `.env` membatalkan pilihan dari dashboard. `make paper` selalu simulasi.
@@ -158,6 +159,15 @@ curl -H "Authorization: Bearer $API_TOKEN" http://127.0.0.1:8080/api/v1/status
 API hanya bisa membaca keadaan bot dan menjeda atau melanjutkan pembelian baru; tidak ada endpoint
 untuk memasang order. Alamat bawaannya hanya bisa diakses dari komputer yang sama. Bila ingin
 dibuka ke jaringan, pasang reverse proxy HTTPS.
+
+## Deploy otomatis
+
+Push ke `main` membangun bot dan memasangnya ke server lewat `.github/workflows/deploy.yml` dan
+`deploy/install.sh`. `.env`, `data/`, dan model di server tidak disentuh. Layanan hanya dimulai ulang bila
+programnya berubah, dan versi lama dipasang kembali bila versi baru tidak berjalan dalam 90 detik.
+
+Secrets: `TAILSCALE_AUTHKEY`, `SERVER_HOST`, `SERVER_USER`, `SERVER_SSH_KEY`, `SERVER_PORT`. Di server, bot dan
+layanan agen berjalan sebagai layanan systemd pengguna: `safe-mode-bot` dan `safe-mode-agent`.
 
 ## Struktur
 

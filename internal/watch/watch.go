@@ -1,0 +1,116 @@
+// Package watch memeriksa bot dari luar prosesnya dan memberi tahu bila bot mati atau macet.
+// Dijalankan berkala oleh safe-mode-pantau.timer.
+package watch
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+
+	"safe-mode/internal/atomicfile"
+)
+
+const (
+	stale  = 3 * time.Minute // siklus normalnya beberapa detik
+	remind = 6 * time.Hour
+)
+
+type Watch struct {
+	URL, Token, Dir string
+	Send            func(context.Context, string) error
+	// Tries dan Pause memaafkan restart singkat saat deploy atau ganti mode.
+	Tries int
+	Pause time.Duration
+	Now   func() time.Time
+}
+
+type state struct {
+	Since time.Time `json:"since"` // nol = bot sehat
+	Told  time.Time `json:"told"`
+}
+
+// Run memeriksa sekali. Keadaan disimpan hanya setelah pesannya terkirim, sehingga pesan yang
+// gagal dicoba lagi pada pemeriksaan berikutnya.
+func (w Watch) Run(ctx context.Context) error {
+	path := filepath.Join(w.Dir, "pantau.json")
+	var st state
+	if err := atomicfile.ReadJSON(path, &st); err != nil && !errors.Is(err, os.ErrNotExist) {
+		st = state{} // rusak: anggap sehat, paling buruk satu pesan terulang
+	}
+	why := w.check(ctx)
+	for i := 1; i < w.Tries && why != ""; i++ {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(w.Pause):
+		}
+		why = w.check(ctx)
+	}
+	now := w.Now()
+	switch {
+	case why == "" && st.Since.IsZero():
+		return nil
+	case why == "":
+		if err := w.Send(ctx, fmt.Sprintf("Bot berjalan lagi\nSebelumnya bermasalah sekitar %s.", length(now.Sub(st.Since)))); err != nil {
+			return err
+		}
+		return atomicfile.WriteJSON(path, state{})
+	case !st.Since.IsZero() && now.Sub(st.Told) < remind:
+		return nil
+	}
+	if st.Since.IsZero() {
+		st.Since = now
+	}
+	if err := w.Send(ctx, "BAHAYA: bot trading bermasalah\n"+why+"\nStop loss mungkin tidak dijaga. Periksa menu Server."); err != nil {
+		return err
+	}
+	st.Told = now
+	return atomicfile.WriteJSON(path, st)
+}
+
+// check mengembalikan masalahnya; kosong bila sehat.
+func (w Watch) check(ctx context.Context) string {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, w.URL+"/api/v1/status", nil)
+	if err != nil {
+		return "Alamat API bot tidak valid."
+	}
+	req.Header.Set("Authorization", "Bearer "+w.Token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "Bot tidak menjawab."
+	}
+	defer resp.Body.Close()
+	var s struct {
+		StartedAt time.Time `json:"started_at"`
+		Cycle     struct {
+			Count      int64     `json:"count"`
+			FinishedAt time.Time `json:"finished_at"`
+		} `json:"cycle"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&s) != nil {
+		return fmt.Sprintf("Bot menjawab HTTP %d yang tidak dikenali.", resp.StatusCode)
+	}
+	last := s.Cycle.FinishedAt
+	if s.Cycle.Count == 0 {
+		last = s.StartedAt
+	}
+	if age := w.Now().Sub(last); age > stale {
+		return fmt.Sprintf("Pemeriksaan pasar berhenti sejak %s lalu.", length(age))
+	}
+	return ""
+}
+
+func length(d time.Duration) string {
+	if d < time.Hour {
+		return fmt.Sprintf("%d menit", max(1, int(d.Minutes())))
+	}
+	return fmt.Sprintf("%d jam %d menit", int(d.Hours()), int(d.Minutes())%60)
+}

@@ -61,6 +61,8 @@ type Config struct {
 	DLSizing bool   // prediksi boleh mengecilkan posisi
 	RLMode   string // agen: decide, watch, off
 
+	TelegramToken, TelegramChatID string // kosong = tanpa notifikasi
+
 	APIAddr     string
 	APIToken    string
 	CORSOrigins []string
@@ -144,6 +146,9 @@ func FromEnv(getenv func(string) string) (*Config, error) {
 		DLURL:    r.str("DL_URL", ""),
 		DLSizing: r.boolean("DL_SIZING", false),
 		RLMode:   r.str("RL_MODE", "decide"),
+
+		TelegramToken:  r.str("TELEGRAM_BOT_TOKEN", ""),
+		TelegramChatID: r.str("TELEGRAM_CHAT_ID", ""),
 
 		APIAddr:     r.str("API_ADDR", "127.0.0.1:8080"),
 		APIToken:    r.str("API_TOKEN", ""),

@@ -779,6 +779,8 @@ func TestRejectedResendEventuallyRetries(t *testing.T) {
 func TestBlockedIPAlertsOnce(t *testing.T) {
 	r := newRig(t)
 	r.buy()
+	var told []string
+	r.e.cfg.Notify = func(kind, msg string) { told = append(told, kind+" "+msg) }
 	before := len(r.e.events)
 	alerts := func() (out []Event) {
 		for _, ev := range r.e.events[before:] {
@@ -791,6 +793,9 @@ func TestBlockedIPAlertsOnce(t *testing.T) {
 	err := fmt.Errorf("ticker: %w", &exchange.BlockedError{Until: time.Now().Add(time.Hour)})
 	for range 30 {
 		r.e.report(pair, err)
+	}
+	if len(told) != len(alerts()) {
+		t.Errorf("notifikasi %q, kejadian %v", told, alerts())
 	}
 	if len(alerts()) != 1 || r.status().Error == "" {
 		t.Errorf("%d pemberitahuan: %v", len(alerts()), alerts())

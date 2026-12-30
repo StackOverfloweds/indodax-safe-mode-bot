@@ -780,7 +780,7 @@ func TestBlockedIPAlertsOnce(t *testing.T) {
 	r := newRig(t)
 	r.buy()
 	var told []string
-	r.e.cfg.Notify = func(kind, msg string) { told = append(told, kind+" "+msg) }
+	r.e.cfg.Notify = func(kind, msg string, _ bool) { told = append(told, kind+" "+msg) }
 	before := len(r.e.events)
 	alerts := func() (out []Event) {
 		for _, ev := range r.e.events[before:] {
@@ -945,5 +945,18 @@ func TestInvisibleOrdersAreAwaited(t *testing.T) {
 	r.wantTrade(risk.StopLoss)
 	if r.ex.sells != 1 {
 		t.Errorf("terjual %d kali", r.ex.sells)
+	}
+}
+
+func TestOnlyMoneyAtRiskIsUrgent(t *testing.T) {
+	e := &Engine{now: time.Now, st: store.State{Pairs: map[string]*store.Pair{"btc_idr": {}}}}
+	var got []bool
+	e.cfg.Notify = func(_, _ string, urgent bool) { got = append(got, urgent) }
+	e.say("warn", "", "tanpa posisi")
+	e.st.Pairs["btc_idr"].Position = &store.Position{}
+	e.say("warn", "", "memegang koin")
+	e.say("sell", "", "transaksi biasa")
+	if !slices.Equal(got, []bool{false, true, false}) {
+		t.Errorf("%v", got)
 	}
 }

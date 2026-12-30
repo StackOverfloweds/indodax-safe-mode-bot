@@ -23,7 +23,8 @@ const (
 
 type Watch struct {
 	URL, Token, Dir string
-	Send            func(context.Context, string) error
+	Send            func(context.Context, string) error // kabar biasa
+	Urgent          func(context.Context, string) error // bot bermasalah, dan saat pulih
 	// Tries dan Pause memaafkan restart singkat saat deploy atau ganti mode.
 	Tries int
 	Pause time.Duration
@@ -31,8 +32,6 @@ type Watch struct {
 	// Boot mengembalikan id dan waktu server terakhir menyala; id kosong = tidak diketahui.
 	Boot func() (string, time.Time)
 	Zone *time.Location
-	// Quiet: kabar pada jam ini hanya dicatat, belum sampai ke pengguna.
-	Quiet func(time.Time) bool
 }
 
 type state struct {
@@ -77,17 +76,17 @@ func (w Watch) Run(ctx context.Context) error {
 	case why == "" && st.Since.IsZero():
 		return nil
 	case why == "":
-		if err := w.Send(ctx, fmt.Sprintf("✅ <b>Bot berjalan lagi</b>\nSebelumnya bermasalah sekitar %s.", length(now.Sub(st.Since)))); err != nil {
+		if err := w.Urgent(ctx, fmt.Sprintf("✅ <b>Bot berjalan lagi</b>\nSebelumnya bermasalah sekitar %s.", length(now.Sub(st.Since)))); err != nil {
 			return err
 		}
 		return atomicfile.WriteJSON(path, state{Boot: st.Boot, Seen: now})
-	case !st.Since.IsZero() && now.Sub(st.Told) < remind && (w.Quiet(now) || !w.Quiet(st.Told)):
+	case !st.Since.IsZero() && now.Sub(st.Told) < remind:
 		return nil
 	}
 	if st.Since.IsZero() {
 		st.Since = now
 	}
-	if err := w.Send(ctx, "🚨 <b>BAHAYA: bot trading bermasalah</b>\n"+why+"\n\n🛡 Stop loss mungkin tidak dijaga.\n👉 Periksa menu Server."); err != nil {
+	if err := w.Urgent(ctx, "🚨 <b>BAHAYA: bot trading bermasalah</b>\n"+why+"\n\n🛡 Stop loss mungkin tidak dijaga.\n👉 Periksa menu Server."); err != nil {
 		return err
 	}
 	st.Told = now

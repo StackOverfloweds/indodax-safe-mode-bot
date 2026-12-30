@@ -45,18 +45,20 @@ func TestHeldUntilMorning(t *testing.T) {
 	b := NewTelegram(srv.URL, "x", "1").During(Hours{7, 20, wita}, NewNight(dir))
 	b.now = func() time.Time { return now }
 	b.Notify("<b>BELI</b>\nbtc")
+	b.Urgent("<b>DARURAT</b>")
 	if err := b.Send(context.Background(), "<b>BAHAYA</b> &lt;x&gt;"); err != nil {
 		t.Fatal(err)
 	}
 	b.Close(context.Background())
-	if len(sent) != 0 {
+	if len(sent) != 1 || sent[0] != "HTML:<b>DARURAT</b>" {
 		t.Fatalf("terkirim malam hari: %q", sent)
 	}
+	sent = nil
 	got := NewNight(dir).Take() // proses lain membaca catatan yang sama
-	if len(got) != 2 || len(NewNight(dir).Take()) != 0 {
+	if len(got) != 3 || len(NewNight(dir).Take()) != 0 {
 		t.Fatalf("%+v", got)
 	}
-	if s := List(got, wita); strings.Count(s, "\n") != 2 || !strings.Contains(s, "<b>23.00</b> BELI btc\n") || !strings.Contains(s, "BAHAYA &lt;x&gt;") {
+	if s := List(got, wita); strings.Count(s, "\n") != 3 || !strings.Contains(s, "DARURAT") || !strings.Contains(s, "<b>23.00</b> BELI btc\n") || !strings.Contains(s, "BAHAYA &lt;x&gt;") {
 		t.Errorf("%q", s)
 	}
 	now = now.Add(9 * time.Hour)

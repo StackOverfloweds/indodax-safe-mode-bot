@@ -19,8 +19,8 @@ const (
 	Live  = "live" // uang sungguhan
 )
 
-// Phrase harus diketik pengguna untuk masuk mode live.
-const Phrase = "UANG SUNGGUHAN"
+// Phrase harus diketik pengguna di dashboard untuk masuk mode live.
+const Phrase = "SAYA PAHAM RESIKONYA"
 
 // Info adalah keadaan yang ditampilkan dashboard.
 type Info struct {

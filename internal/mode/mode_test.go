@@ -39,7 +39,7 @@ func TestLiveNeedsEverything(t *testing.T) {
 	}{
 		"tanpa izin .env":  {Options{LiveBlock: "izin belum ada"}, Phrase, "izin belum ada"},
 		"tanpa konfirmasi": {Options{}, "", "Ketik"},
-		"konfirmasi salah": {Options{}, "uang", "Ketik"},
+		"konfirmasi salah": {Options{}, "SAYA PAHAM", "Ketik"},
 		"key ditolak":      {Options{CheckLive: func(context.Context) error { return errors.New("tanpa izin trading") }}, Phrase, "tanpa izin trading"},
 		"make paper":       {Options{Forced: true}, Phrase, "make paper"},
 	} {
@@ -55,7 +55,7 @@ func TestLiveNeedsEverything(t *testing.T) {
 	dir := t.TempDir()
 	s := open(t, Options{Dir: dir, DryRun: true})
 	stopped := begin(t, s, 3) // posisi simulasi tidak menghalangi
-	if err := s.Change(ctx, Live, " uang sungguhan "); err != nil || !*stopped || s.Info().Next != Live || s.Info().Mode != Paper {
+	if err := s.Change(ctx, Live, " saya paham resikonya "); err != nil || !*stopped || s.Info().Next != Live || s.Info().Mode != Paper {
 		t.Fatalf("%v %+v", err, s.Info())
 	}
 	if err := s.Change(ctx, Watch, ""); err == nil {

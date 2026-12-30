@@ -184,7 +184,7 @@ paths:
       operationId: changeMode
       description: >-
         Mengganti mode. Setelah diterima, API berhenti sebentar sampai siklus berjalan selesai dan mode baru mulai.
-        Mode live butuh izin di .env, API key yang bisa trading, dan kalimat konfirmasi.
+        Mode live butuh API key yang bisa trading dan kalimat konfirmasi yang diketik pengguna.
       requestBody:
         required: true
         content:

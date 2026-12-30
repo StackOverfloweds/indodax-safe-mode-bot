@@ -1,0 +1,47 @@
+name: Deploy
+
+# Memasang bot ke server. Tanpa secrets server, langkah pemasangannya dilewati.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: deploy
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SERVER_HOST: ${{ secrets.SERVER_HOST }}
+      SERVER_USER: ${{ secrets.SERVER_USER }}
+      SERVER_PORT: ${{ secrets.SERVER_PORT }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test ./...
+      - name: Siapkan rilis
+        run: |
+          mkdir -p rilis/prediction_service
+          CGO_ENABLED=0 go build -trimpath -buildvcs=false -o rilis/bot ./cmd/bot
+          cp deploy/install.sh rilis/
+          cp prediction_service/{app,agent,features,forecast,learner,oracle}.py prediction_service/requirements.txt rilis/prediction_service/
+      - if: env.SERVER_HOST == ''
+        run: echo "::warning::Secrets server belum diisi, bot tidak dipasang."
+      - if: env.SERVER_HOST != ''
+        uses: tailscale/github-action@v2
+        with:
+          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+      - if: env.SERVER_HOST != ''
+        env:
+          KEY: ${{ secrets.SERVER_SSH_KEY }}
+        run: |
+          install -m 600 /dev/null key && printf '%s\n' "$KEY" > key
+          SSH="ssh -i key -p ${SERVER_PORT:-22} -o StrictHostKeyChecking=accept-new"
+          rsync -a --delete -e "$SSH" rilis/ "$SERVER_USER@$SERVER_HOST:safe-mode-rilis/"
+          $SSH "$SERVER_USER@$SERVER_HOST" bash safe-mode-rilis/install.sh

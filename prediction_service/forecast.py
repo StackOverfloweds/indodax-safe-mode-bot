@@ -185,6 +185,7 @@ class Forecaster:
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, path)
+        A.sync_dir(path)
 
     @classmethod
     def load(cls, path):

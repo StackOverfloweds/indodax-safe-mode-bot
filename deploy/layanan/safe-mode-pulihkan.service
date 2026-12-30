@@ -1,0 +1,13 @@
+[Unit]
+Description=Memeriksa dan memulihkan hasil belajar safe-mode
+Before=safe-mode-agent.service safe-mode-bot.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/safe-mode/prediction_service
+Environment=OPENBLAS_NUM_THREADS=1
+ExecStart=%h/safe-mode/prediction_service/.venv/bin/python cadangan.py pulihkan
+TimeoutStartSec=120
+
+[Install]
+WantedBy=default.target

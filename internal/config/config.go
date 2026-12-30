@@ -16,7 +16,8 @@ import (
 	"safe-mode/internal/exchange"
 )
 
-// LiveConfirmation harus diisi pada LIVE_CONFIRM agar bot boleh memasang order sungguhan.
+// LiveConfirmation harus diisi pada LIVE_CONFIRM bila bot langsung dimulai dengan DRY_RUN=false.
+// Dari dashboard, izinnya adalah kalimat yang diketik pengguna (mode.Phrase).
 const LiveConfirmation = "SAYA_PAHAM_RISIKONYA"
 
 // DefaultPairs adalah sepuluh koin likuid yang dipakai saat menguji strategi.
@@ -173,11 +174,8 @@ func (c *Config) Mode() string {
 
 // LiveBlock menyebut syarat di .env yang belum dipenuhi untuk mode live; kosong bila lengkap.
 func (c *Config) LiveBlock() string {
-	switch {
-	case c.APIKey == "" || c.APISecret == "":
+	if c.APIKey == "" || c.APISecret == "" {
 		return "API_KEY dan API_SECRET belum diisi di .env"
-	case !c.LiveOK:
-		return "Belum diizinkan. Isi LIVE_CONFIRM=" + LiveConfirmation + " di .env, lalu jalankan make restart"
 	}
 	return ""
 }

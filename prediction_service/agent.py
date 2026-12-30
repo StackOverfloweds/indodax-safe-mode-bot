@@ -102,6 +102,15 @@ class Market:
         self.ok[:-2] &= have[1:-1] & have[2:]
 
 
+def sync_dir(path):
+    """Memastikan pergantian nama file sudah tercatat di disk sebelum listrik bisa mati."""
+    fd = os.open(os.path.dirname(path) or ".", os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def load(folder, pairs=None, minutes=240):
     coins = {}
     d = os.path.join(folder, "candles")
@@ -347,6 +356,7 @@ class Brain:
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, path)
+        sync_dir(path)
 
     @classmethod
     def load(cls, path):

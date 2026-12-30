@@ -5,14 +5,15 @@ package history
 import (
 	"bytes"
 	"context"
-	"encoding/csv"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
+	"safe-mode/internal/atomicfile"
 	"safe-mode/internal/exchange"
 )
 
@@ -70,8 +71,8 @@ func Load(ctx context.Context, src Source, dir, pair string, minutes int, from t
 	return cs, nil
 }
 
-// read juga melaporkan apakah file utuh. Baris terakhir yang terpotong karena komputer mati
-// dibuang, lalu candle-nya diunduh lagi.
+// read juga melaporkan apakah file utuh. Bila ada baris rusak karena komputer mati, baris itu
+// dan semua sesudahnya dibuang, lalu candle-nya diunduh lagi.
 func read(path string) (time.Time, []exchange.Candle, bool, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -80,42 +81,39 @@ func read(path string) (time.Time, []exchange.Candle, bool, error) {
 	if err != nil {
 		return time.Time{}, nil, false, err
 	}
-	end := bytes.LastIndexByte(data, '\n') + 1
-	whole := end == len(data)
-	if end > 0 {
-		data = data[:end]
-	}
-	r := csv.NewReader(bytes.NewReader(data))
-	r.FieldsPerRecord = -1
-	rows, err := r.ReadAll()
-	if err != nil {
-		return time.Time{}, nil, false, err
-	}
-	if len(rows) < 1 || len(rows[0]) != 2 || rows[0][0] != "since" {
+	head, rest, _ := strings.Cut(string(data), "\n")
+	unix, err := strconv.ParseInt(strings.TrimPrefix(head, "since,"), 10, 64)
+	if err != nil || !strings.HasPrefix(head, "since,") {
 		return time.Time{}, nil, false, errors.New("baris pertama tidak dikenali")
 	}
-	unix, err := strconv.ParseInt(rows[0][1], 10, 64)
-	if err != nil {
-		return time.Time{}, nil, false, err
+	cs := make([]exchange.Candle, 0, strings.Count(rest, "\n"))
+	for rest != "" {
+		line, next, ended := strings.Cut(rest, "\n")
+		c, ok := parse(line)
+		if !ended || !ok {
+			return time.Unix(unix, 0), cs, false, nil
+		}
+		rest = next
+		if len(cs) == 0 || c.Time.After(cs[len(cs)-1].Time) { // bisa ditambahkan dua kali oleh dua program
+			cs = append(cs, c)
+		}
 	}
-	cs := make([]exchange.Candle, 0, len(rows)-1)
-	for i, row := range rows[1:] {
-		if len(row) != 6 {
-			return time.Time{}, nil, false, fmt.Errorf("baris %d: jumlah kolom salah", i+2)
-		}
-		var v [6]float64
-		for j, s := range row {
-			if v[j], err = strconv.ParseFloat(s, 64); err != nil {
-				return time.Time{}, nil, false, fmt.Errorf("baris %d: %w", i+2, err)
-			}
-		}
-		at := time.Unix(int64(v[0]), 0)
-		if len(cs) > 0 && !at.After(cs[len(cs)-1].Time) {
-			continue // ditambahkan dua kali oleh dua program
-		}
-		cs = append(cs, exchange.Candle{Time: at, Open: v[1], High: v[2], Low: v[3], Close: v[4], Volume: v[5]})
+	return time.Unix(unix, 0), cs, true, nil
+}
+
+func parse(line string) (exchange.Candle, bool) {
+	row := strings.Split(line, ",")
+	if len(row) != 6 {
+		return exchange.Candle{}, false
 	}
-	return time.Unix(unix, 0), cs, whole, nil
+	var v [6]float64
+	for i, s := range row {
+		var err error
+		if v[i], err = strconv.ParseFloat(s, 64); err != nil {
+			return exchange.Candle{}, false
+		}
+	}
+	return exchange.Candle{Time: time.Unix(int64(v[0]), 0), Open: v[1], High: v[2], Low: v[3], Close: v[4], Volume: v[5]}, true
 }
 
 func encode(cs []exchange.Candle) []byte {
@@ -136,7 +134,7 @@ func add(path string, cs []exchange.Candle) error {
 		return err
 	}
 	_, err = f.Write(encode(cs))
-	return errors.Join(err, f.Close())
+	return errors.Join(err, f.Sync(), f.Close())
 }
 
 func write(path string, since time.Time, cs []exchange.Candle) error {
@@ -145,8 +143,17 @@ func write(path string, since time.Time, cs []exchange.Candle) error {
 	}
 	b := append(fmt.Appendf(nil, "since,%d\n", since.Unix()), encode(cs)...)
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	_, err = f.Write(b)
+	if err := errors.Join(err, f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	atomicfile.SyncDir(filepath.Dir(path))
+	return nil
 }

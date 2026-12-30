@@ -130,6 +130,18 @@ make restart
 - Pada 2025-2026 agen menghasilkan +7,7% dibanding +2,0% dari strategi tren, tetapi penurunan
   terdalamnya 14,8% dibanding 6,9%. Belum terbukti lebih baik.
 
+### Bila server mati
+
+Hasil belajar disimpan di disk setiap selesai belajar. Saat menyala lagi, agen memuatnya, bot mengunduh
+candle yang terlewat, lalu agen mengejar pelajarannya. Deploy otomatis juga memasang dua layanan:
+
+- `safe-mode-cadangan.timer` menyalin model dan riwayat candle setiap hari ke `cadangan-belajar/`
+  (lima terakhir disimpan), hanya bila semuanya utuh.
+- `safe-mode-pulihkan.service` berjalan sebelum bot dan agen, lalu mengganti file yang hilang atau rusak.
+
+Cadangannya ada di disk yang sama, jadi tidak melindungi dari disk rusak. Di komputer sendiri:
+`make cadangan` dan `make pulihkan`.
+
 ### Peringkat peluang koin
 
 `make train-forecast` menambah perkiraan peluang untung, datar, dan rugi setiap koin untuk 15 menit

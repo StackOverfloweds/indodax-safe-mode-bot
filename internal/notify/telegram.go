@@ -22,6 +22,7 @@ const API = "https://api.telegram.org"
 type message struct {
 	text   string // HTML Telegram
 	silent bool
+	urgent bool // dikirim juga di luar jam pengiriman
 }
 
 // Telegram mengirim pesan dari antrean di latar belakang.
@@ -72,7 +73,10 @@ func (t *Telegram) During(h Hours, n Night) *Telegram {
 func (t *Telegram) Notify(msg string) { t.push(message{text: msg}) }
 
 // Silent seperti Notify, tetapi ponsel tidak berbunyi. Untuk laporan rutin.
-func (t *Telegram) Silent(msg string) { t.push(message{msg, true}) }
+func (t *Telegram) Silent(msg string) { t.push(message{text: msg, silent: true}) }
+
+// Urgent seperti Notify, tetapi tidak ditahan di luar jam pengiriman.
+func (t *Telegram) Urgent(msg string) { t.push(message{text: msg, urgent: true}) }
 
 func (t *Telegram) push(msg message) {
 	if t == nil {
@@ -127,10 +131,27 @@ func (t *Telegram) Send(ctx context.Context, msg string) error {
 	return t.post(ctx, message{text: msg})
 }
 
+// SendUrgent seperti Send, tetapi tidak ditahan di luar jam pengiriman.
+func (t *Telegram) SendUrgent(ctx context.Context, msg string) error {
+	return t.post(ctx, message{text: msg, urgent: true})
+}
+
 func (t *Telegram) post(ctx context.Context, msg message) error {
-	if now := t.now(); t.hours.Quiet(now) {
+	now := t.now()
+	quiet := t.hours.Quiet(now)
+	if quiet && !msg.urgent {
 		return t.night.Add(Event{now, msg.text})
 	}
+	err := t.send(ctx, msg)
+	if err == nil && quiet { // tetap masuk rekap pagi
+		if err := t.night.Add(Event{now, msg.text}); err != nil {
+			log.Printf("telegram: mencatat untuk rekap: %v", err)
+		}
+	}
+	return err
+}
+
+func (t *Telegram) send(ctx context.Context, msg message) error {
 	err := t.deliver(ctx, map[string]any{"text": msg.text, "parse_mode": "HTML", "disable_notification": msg.silent})
 	var r *refused
 	if errors.As(err, &r) && strings.Contains(r.why, "can't parse entities") {

@@ -29,17 +29,24 @@ func TestWatch(t *testing.T) {
 		fmt.Fprintf(w, `{"started_at":%q,"cycle":{"count":%d,"finished_at":%q}}`, at, count, at)
 	}))
 	defer srv.Close()
-	boot, night, dawn := "a", false, now
+	boot := "a"
 	var sent []string
 	var broken error
 	w := Watch{URL: srv.URL, Token: "tok", Dir: t.TempDir(), Tries: 3, Now: func() time.Time { return now },
-		Zone: time.UTC, Quiet: func(at time.Time) bool { return night && at.Before(dawn) }, Boot: func() (string, time.Time) { return boot, now.Add(-3 * time.Minute) },
-		Send: func(_ context.Context, m string) error {
+		Zone: time.UTC, Boot: func() (string, time.Time) { return boot, now.Add(-3 * time.Minute) },
+	}
+	record := func(urgent bool) func(context.Context, string) error {
+		return func(_ context.Context, m string) error {
+			if urgent == strings.Contains(m, "Server menyala") {
+				t.Errorf("tingkat mendesak salah: %q", m)
+			}
 			if broken == nil {
 				sent = append(sent, m)
 			}
 			return broken
-		}}
+		}
+	}
+	w.Send, w.Urgent = record(false), record(true)
 	step := func(name string, want ...string) {
 		t.Helper()
 		sent, hits = nil, 0
@@ -83,10 +90,5 @@ func TestWatch(t *testing.T) {
 	count = 0
 	step("baru menyala")
 	srv.Close()
-	night, dawn = true, now.Add(10*time.Minute)
 	step("mati", "tidak menjawab")
-	step("malam: tidak diulang")
-	now = dawn
-	step("pagi: yang masih mati dikabarkan segera", "BAHAYA")
-	step("pagi: sekali saja")
 }

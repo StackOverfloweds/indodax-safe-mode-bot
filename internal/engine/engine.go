@@ -72,8 +72,9 @@ type Config struct {
 	// Order mengurutkan koin dari peluang tertinggi, agar jatah yang terbatas dipakai koin
 	// terbaik lebih dulu; boleh nil. Harus aman dipanggil dari goroutine lain.
 	Order func(pairs []string) []string
-	// Notify menerima setiap kejadian penting; boleh nil. Tidak boleh menunggu.
-	Notify func(kind, msg string)
+	// Notify menerima setiap kejadian penting; boleh nil. Tidak boleh menunggu. urgent: uang sedang
+	// berisiko, jadi pengguna perlu tahu saat itu juga.
+	Notify func(kind, msg string, urgent bool)
 }
 
 type Engine struct {
@@ -306,7 +307,7 @@ func (e *Engine) say(kind, pair, format string, args ...any) {
 	log.Print(msg)
 	e.record(kind, pair, strings.TrimPrefix(msg, pair+": "))
 	if e.cfg.Notify != nil {
-		e.cfg.Notify(kind, msg)
+		e.cfg.Notify(kind, msg, kind == "warn" && (e.openPositions() > 0 || e.cfg.Policy.Halted(e.st.Day)))
 	}
 }
 

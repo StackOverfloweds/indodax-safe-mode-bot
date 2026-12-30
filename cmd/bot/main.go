@@ -95,7 +95,7 @@ func alert(test bool) error {
 		}
 	}
 	return watch.Watch{URL: "http://" + cfg.APIAddr, Token: cfg.APIToken, Dir: cfg.DataDir, Send: tg.Send,
-		Tries: 3, Pause: 20 * time.Second, Now: time.Now, Boot: boot, Zone: cfg.Zone, Quiet: hours.Quiet}.Run(ctx)
+		Tries: 3, Pause: 20 * time.Second, Now: time.Now, Boot: boot, Zone: cfg.Zone, Urgent: tg.SendUrgent}.Run(ctx)
 }
 
 func notifyHours(cfg *config.Config) notify.Hours {
@@ -188,7 +188,7 @@ func rupiah(v float64) string {
 var details = strings.NewReplacer(" @ ", "\n💵 Harga ", ", stop loss ", "\n🛡 Stop loss ", ". Hasil ", "\n📊 Hasil ", "terbeli ", "📦 Jumlah ", "terjual ", "📦 Jumlah ")
 
 // message menyusun pesan Telegram; kosong berarti tidak perlu dikirim.
-func message(m, kind, text string) string {
+func message(m, kind, text string, urgent bool) string {
 	coin := ""
 	if pair, rest, ok := strings.Cut(text, ": "); ok && exchange.ValidPair(pair) {
 		coin, text = " "+strings.ToUpper(strings.TrimSuffix(pair, "_idr")), rest
@@ -206,6 +206,9 @@ func message(m, kind, text string) string {
 		text = details.Replace(text)
 	case "warn":
 		title = "⚠️ <b>PERHATIAN" + coin + "</b>"
+		if urgent {
+			title = "🚨 <b>BAHAYA" + coin + "</b>"
+		}
 	case "info":
 		title = "ℹ️ <b>Info" + coin + "</b>"
 	default: // order yang baru dipasang belum tentu terbeli
@@ -359,8 +362,12 @@ func (s *shared) session(parent context.Context, m string) (left int, began bool
 	ecfg := engine.Config{Mode: cfg.Mode(), Watch: cfg.Watch, Pairs: cfg.Pairs, Timeframe: cfg.Timeframe,
 		Interval: cfg.PollInterval, Policy: risk.FromConfig(&cfg), Sizing: cfg.DLSizing,
 		Candidates: s.scanner.Candidates, Order: s.ranker.Order,
-		Notify: func(kind, text string) {
-			if msg := message(m, kind, text); msg != "" {
+		Notify: func(kind, text string, urgent bool) {
+			switch msg := message(m, kind, text, urgent); {
+			case msg == "":
+			case urgent && m == mode.Live: // simulasi tidak memakai uang, jadi tidak pernah mendesak
+				s.tg.Urgent(msg)
+			default:
 				s.tg.Notify(msg)
 			}
 		}}

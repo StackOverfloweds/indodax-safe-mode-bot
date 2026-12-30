@@ -155,6 +155,17 @@ sampai 30 hari ke depan. Setiap perkiraan dinilai setelah waktunya lewat, lalu d
 
 Model prediksi gejolak (`make train`) tetap tersedia sebagai informasi tambahan.
 
+## Notifikasi Telegram (opsional)
+
+1. Buat bot lewat [@BotFather](https://t.me/BotFather), buka bot itu, lalu tekan **Start**.
+2. Isi `TELEGRAM_BOT_TOKEN` dan `TELEGRAM_CHAT_ID` di `.env`, lalu coba: `bin/bot -tes-notifikasi`.
+3. Mulai ulang bot.
+
+Pesan dikirim saat koin terbeli atau terjual, ada masalah, mode berganti, dan bot menyala atau berhenti.
+Telegram yang tidak menjawab tidak menghambat trading. Di server, `safe-mode-pantau.timer` memeriksa bot setiap dua
+menit dari luar prosesnya dan memberi tahu bila bot mati atau macet. Bila seluruh server atau internetnya mati,
+tidak ada yang bisa mengirim pesan.
+
 ## Dashboard
 
 Tampilan webnya ada di repo [indodax-safe-mode-dashboard](https://github.com/StackOverfloweds/indodax-safe-mode-dashboard).
@@ -197,6 +208,8 @@ layanan agen berjalan sebagai layanan systemd pengguna: `safe-mode-bot` dan `saf
 | `internal/engine` | Siklus trading |
 | `internal/store` | State dan riwayat trade di `data/` |
 | `internal/api` | REST API untuk dashboard |
+| `internal/notify` | Notifikasi Telegram |
+| `internal/watch` | Pemantau yang berjalan di luar proses bot |
 | `internal/webclient` | Klien HTTP yang pulih setelah jaringan berpindah |
 | `internal/advisor` | Klien layanan prediksi |
 | `prediction_service` | Layanan prediksi deep learning (Python) |

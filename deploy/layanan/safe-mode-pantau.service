@@ -1,0 +1,8 @@
+[Unit]
+Description=Memeriksa bot safe-mode dan memberi tahu bila bermasalah
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/safe-mode
+ExecStart=%h/safe-mode/bin/bot -pantau
+TimeoutStartSec=120

@@ -27,6 +27,7 @@ units() {
         echo "::warning::Definisi layanan gagal dipasang."
 }
 backup() {
+    systemctl --user enable -q --now safe-mode-pantau.timer || echo "::warning::Pemantau bot gagal dipasang."
     systemctl --user enable -q --now safe-mode-cadangan.timer &&
         systemctl --user start safe-mode-cadangan.service &&
         echo "Cadangan hasil belajar tersimpan." || echo "::warning::Cadangan hasil belajar gagal dibuat."
@@ -87,5 +88,7 @@ echo "Versi baru tidak berjalan."
 journalctl --user -u safe-mode-bot -u safe-mode-agent -n 15 --no-pager -o cat 2>/dev/null | cut -c1-200 || true
 [ -f "$OLD/bot" ] || { echo "Tidak ada versi lama untuk dikembalikan."; exit 1; }
 echo "Mengembalikan versi lama."
+# Versi lama mungkin belum mengenal -pantau dan akan menjalankan bot kedua.
+systemctl --user disable -q --now safe-mode-pantau.timer 2>/dev/null || true
 put "$OLD" && start && healthy && echo "Versi lama berjalan lagi." || echo "BAHAYA: versi lama juga tidak berjalan."
 exit 1

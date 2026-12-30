@@ -36,7 +36,20 @@ func WriteJSON(path string, v any) (err error) {
 	if err = tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	if err = os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	SyncDir(dir)
+	return nil
+}
+
+// SyncDir memastikan pergantian nama file bertahan bila listrik mati. Tidak semua sistem
+// mendukungnya, dan isi filenya sendiri sudah aman, jadi kegagalannya diabaikan.
+func SyncDir(dir string) {
+	if d, err := os.Open(dir); err == nil {
+		d.Sync()
+		d.Close()
+	}
 }
 
 // ReadJSON membaca file JSON; error os.ErrNotExist diteruskan apa adanya.

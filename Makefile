@@ -5,7 +5,7 @@ DAYS ?= 365
 N ?= 50
 PY := prediction_service/.venv/bin/python
 
-.PHONY: help setup token setup-dl build start paper stop restart status logs data data-15 train train-rl train-forecast backtest test
+.PHONY: help setup token setup-dl build start paper stop restart status logs data data-15 train train-rl train-forecast cadangan pulihkan backtest test
 
 help: ## Tampilkan daftar perintah
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## /{printf "  make %-15s %s\n", $$1, $$2}' Makefile
@@ -59,6 +59,12 @@ train-rl: data ## Unduh candle lalu latih agen reinforcement learning (sekitar 5
 train-forecast: data data-15 ## Unduh candle lalu latih peringkat peluang koin (pertama kali sekitar 15 menit)
 	@test -x $(PY) || { echo "Jalankan dulu: make setup-dl"; exit 1; }
 	@cd prediction_service && .venv/bin/python train_rl.py --only forecast
+
+cadangan: ## Cadangkan hasil belajar agen dan riwayat candle-nya
+	@cd prediction_service && .venv/bin/python cadangan.py simpan
+
+pulihkan: ## Pulihkan hasil belajar yang hilang atau rusak (jalankan saat bot berhenti)
+	@cd prediction_service && .venv/bin/python cadangan.py pulihkan
 
 backtest: build ## Uji strategi pada data historis (DAYS=365)
 	@bin/backtest -days $(DAYS)

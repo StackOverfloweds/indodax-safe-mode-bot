@@ -1,0 +1,11 @@
+[Unit]
+Description=Mencadangkan hasil belajar safe-mode
+After=safe-mode-pulihkan.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/safe-mode/prediction_service
+Environment=OPENBLAS_NUM_THREADS=1
+ExecStart=%h/safe-mode/prediction_service/.venv/bin/python cadangan.py simpan
+Nice=15
+TimeoutStartSec=300

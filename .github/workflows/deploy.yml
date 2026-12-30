@@ -29,8 +29,8 @@ jobs:
         run: |
           mkdir -p rilis/prediction_service
           CGO_ENABLED=0 go build -trimpath -buildvcs=false -o rilis/bot ./cmd/bot
-          cp deploy/install.sh rilis/
-          cp prediction_service/{app,agent,features,forecast,learner,oracle}.py prediction_service/requirements.txt rilis/prediction_service/
+          cp -r deploy/install.sh deploy/layanan rilis/
+          cp prediction_service/{app,agent,cadangan,features,forecast,learner,oracle}.py prediction_service/requirements.txt rilis/prediction_service/
       - if: env.SERVER_HOST == ''
         run: echo "::warning::Secrets server belum diisi, bot tidak dipasang."
       - if: env.SERVER_HOST != ''

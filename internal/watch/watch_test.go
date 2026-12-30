@@ -34,12 +34,19 @@ func TestWatch(t *testing.T) {
 	var broken error
 	w := Watch{URL: srv.URL, Token: "tok", Dir: t.TempDir(), Tries: 3, Now: func() time.Time { return now },
 		Zone: time.UTC, Boot: func() (string, time.Time) { return boot, now.Add(-3 * time.Minute) },
-		Send: func(_ context.Context, m string) error {
+	}
+	record := func(urgent bool) func(context.Context, string) error {
+		return func(_ context.Context, m string) error {
+			if urgent == strings.Contains(m, "Server menyala") {
+				t.Errorf("tingkat mendesak salah: %q", m)
+			}
 			if broken == nil {
 				sent = append(sent, m)
 			}
 			return broken
-		}}
+		}
+	}
+	w.Send, w.Urgent = record(false), record(true)
 	step := func(name string, want ...string) {
 		t.Helper()
 		sent, hits = nil, 0
@@ -67,14 +74,14 @@ func TestWatch(t *testing.T) {
 	now = now.Add(remind)
 	step("diingatkan", "BAHAYA")
 	code = 200
-	step("pulih", "berjalan lagi\nSebelumnya bermasalah sekitar 6 jam 2 menit")
+	step("pulih", "berjalan lagi</b>\nSebelumnya bermasalah sekitar 6 jam 2 menit")
 	step("tenang")
 	age = 10 * time.Minute
 	step("macet", "berhenti sejak 10 menit")
 	age = time.Second
 	step("pulih lagi", "berjalan lagi")
 	boot, now = "b", now.Add(20*time.Minute)
-	step("server restart", "Menyala pukul 16.19 UTC, setelah mati atau restart paling lama 17 menit.\nBot trading sudah berjalan")
+	step("server restart", "Menyala pukul 16.19 UTC, setelah mati atau restart paling lama 17 menit.\n✅ Bot trading sudah berjalan")
 	step("restart dikabarkan sekali")
 	boot, broken = "c", errors.New("telegram mati")
 	step("kabar restart gagal")

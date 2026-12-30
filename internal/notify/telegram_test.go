@@ -36,7 +36,7 @@ func TestTelegram(t *testing.T) {
 	for _, m := range []string{"a", "b", "c"} {
 		b.Notify(m)
 	}
-	b.Quiet("d")
+	b.Silent("d")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	b.Close(ctx)

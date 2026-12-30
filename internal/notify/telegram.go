@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"safe-mode/internal/webclient"
@@ -19,8 +20,9 @@ import (
 const API = "https://api.telegram.org"
 
 type message struct {
-	text  string
-	quiet bool
+	text   string // HTML Telegram
+	silent bool
+	urgent bool // dikirim juga di luar jam pengiriman
 }
 
 // Telegram mengirim pesan dari antrean di latar belakang.
@@ -30,6 +32,9 @@ type Telegram struct {
 	queue            chan message
 	done             chan struct{}
 	waits            []time.Duration // jeda sebelum mencoba lagi
+	hours            Hours
+	night            Night
+	now              func() time.Time
 }
 
 // NewTelegram mengembalikan nil bila token atau chat ID kosong; nil aman dipakai.
@@ -39,7 +44,7 @@ func NewTelegram(baseURL, token, chatID string) *Telegram {
 	}
 	t := &Telegram{endpoint: baseURL + "/bot" + token + "/sendMessage", chatID: chatID,
 		http: webclient.New(10*time.Second, true), queue: make(chan message, 64), done: make(chan struct{}),
-		waits: []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute}}
+		waits: []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute}, now: time.Now}
 	go func() {
 		defer close(t.done)
 		for msg := range t.queue {
@@ -56,11 +61,22 @@ func NewTelegram(baseURL, token, chatID string) *Telegram {
 	return t
 }
 
+// During menahan pesan di luar jam h dan mencatatnya di n. Panggil sebelum mengirim apa pun.
+func (t *Telegram) During(h Hours, n Night) *Telegram {
+	if t != nil {
+		t.hours, t.night = h, n
+	}
+	return t
+}
+
 // Notify tidak pernah menunggu; pesan dibuang bila antrean penuh.
 func (t *Telegram) Notify(msg string) { t.push(message{text: msg}) }
 
-// Quiet seperti Notify, tetapi ponsel tidak berbunyi. Untuk laporan rutin.
-func (t *Telegram) Quiet(msg string) { t.push(message{msg, true}) }
+// Silent seperti Notify, tetapi ponsel tidak berbunyi. Untuk laporan rutin.
+func (t *Telegram) Silent(msg string) { t.push(message{text: msg, silent: true}) }
+
+// Urgent seperti Notify, tetapi tidak ditahan di luar jam pengiriman.
+func (t *Telegram) Urgent(msg string) { t.push(message{text: msg, urgent: true}) }
 
 func (t *Telegram) push(msg message) {
 	if t == nil {
@@ -115,8 +131,40 @@ func (t *Telegram) Send(ctx context.Context, msg string) error {
 	return t.post(ctx, message{text: msg})
 }
 
+// SendUrgent seperti Send, tetapi tidak ditahan di luar jam pengiriman.
+func (t *Telegram) SendUrgent(ctx context.Context, msg string) error {
+	return t.post(ctx, message{text: msg, urgent: true})
+}
+
 func (t *Telegram) post(ctx context.Context, msg message) error {
-	body, _ := json.Marshal(map[string]any{"chat_id": t.chatID, "text": msg.text, "disable_notification": msg.quiet})
+	now := t.now()
+	quiet := t.hours.Quiet(now)
+	if quiet && !msg.urgent {
+		return t.night.Add(Event{now, msg.text})
+	}
+	err := t.send(ctx, msg)
+	if err == nil && quiet { // tetap masuk rekap pagi
+		if err := t.night.Add(Event{now, msg.text}); err != nil {
+			log.Printf("telegram: mencatat untuk rekap: %v", err)
+		}
+	}
+	return err
+}
+
+func (t *Telegram) send(ctx context.Context, msg message) error {
+	err := t.deliver(ctx, map[string]any{"text": msg.text, "parse_mode": "HTML", "disable_notification": msg.silent})
+	var r *refused
+	if errors.As(err, &r) && strings.Contains(r.why, "can't parse entities") {
+		// Pesan penting tidak boleh hilang hanya karena formatnya salah.
+		return t.deliver(ctx, map[string]any{"text": plain(msg.text), "disable_notification": msg.silent})
+	}
+	return err
+}
+
+func (t *Telegram) deliver(ctx context.Context, fields map[string]any) error {
+	fields["chat_id"] = t.chatID
+	fields["link_preview_options"] = map[string]bool{"is_disabled": true}
+	body, _ := json.Marshal(fields)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.endpoint, bytes.NewReader(body))
 	if err != nil {
 		return errors.New("alamat Telegram tidak valid") // error aslinya memuat token

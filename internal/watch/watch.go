@@ -23,7 +23,8 @@ const (
 
 type Watch struct {
 	URL, Token, Dir string
-	Send            func(context.Context, string) error
+	Send            func(context.Context, string) error // kabar biasa
+	Urgent          func(context.Context, string) error // bot bermasalah, dan saat pulih
 	// Tries dan Pause memaafkan restart singkat saat deploy atau ganti mode.
 	Tries int
 	Pause time.Duration
@@ -75,7 +76,7 @@ func (w Watch) Run(ctx context.Context) error {
 	case why == "" && st.Since.IsZero():
 		return nil
 	case why == "":
-		if err := w.Send(ctx, fmt.Sprintf("Bot berjalan lagi\nSebelumnya bermasalah sekitar %s.", length(now.Sub(st.Since)))); err != nil {
+		if err := w.Urgent(ctx, fmt.Sprintf("✅ <b>Bot berjalan lagi</b>\nSebelumnya bermasalah sekitar %s.", length(now.Sub(st.Since)))); err != nil {
 			return err
 		}
 		return atomicfile.WriteJSON(path, state{Boot: st.Boot, Seen: now})
@@ -85,7 +86,7 @@ func (w Watch) Run(ctx context.Context) error {
 	if st.Since.IsZero() {
 		st.Since = now
 	}
-	if err := w.Send(ctx, "BAHAYA: bot trading bermasalah\n"+why+"\nStop loss mungkin tidak dijaga. Periksa menu Server."); err != nil {
+	if err := w.Urgent(ctx, "🚨 <b>BAHAYA: bot trading bermasalah</b>\n"+why+"\n\n🛡 Stop loss mungkin tidak dijaga.\n👉 Periksa menu Server."); err != nil {
 		return err
 	}
 	st.Told = now
@@ -93,14 +94,14 @@ func (w Watch) Run(ctx context.Context) error {
 }
 
 func (w Watch) restarted(seen, up time.Time, why string) string {
-	msg := "Server menyala lagi\nMenyala pukul " + up.In(w.Zone).Format("15.04 MST")
+	msg := "🔄 <b>Server menyala lagi</b>\n🕒 Menyala pukul " + up.In(w.Zone).Format("15.04 MST")
 	if off := up.Sub(seen); !seen.IsZero() && off > 0 {
 		msg += fmt.Sprintf(", setelah mati atau restart paling lama %s", length(off))
 	}
 	if why == "" {
-		return msg + ".\nBot trading sudah berjalan kembali."
+		return msg + ".\n✅ Bot trading sudah berjalan kembali."
 	}
-	return msg + ".\nBot trading BELUM berjalan."
+	return msg + ".\n❌ Bot trading BELUM berjalan."
 }
 
 // check mengembalikan masalahnya; kosong bila sehat.

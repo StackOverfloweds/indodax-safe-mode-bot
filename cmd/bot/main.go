@@ -7,9 +7,14 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net/http"
+	"net/url"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -21,6 +26,7 @@ import (
 	"safe-mode/internal/exchange"
 	"safe-mode/internal/exchange/indodax"
 	"safe-mode/internal/exchange/paper"
+	"safe-mode/internal/hourly"
 	"safe-mode/internal/mode"
 	"safe-mode/internal/notify"
 	"safe-mode/internal/outlook"
@@ -29,6 +35,7 @@ import (
 	"safe-mode/internal/scan"
 	"safe-mode/internal/store"
 	"safe-mode/internal/watch"
+	"safe-mode/internal/webclient"
 )
 
 func main() {
@@ -68,11 +75,89 @@ func alert(test bool) error {
 		}
 		log.Print("pesan percobaan terkirim")
 		return nil
-	case tg == nil || cfg.APIToken == "":
+	}
+	// Detak berarti servernya hidup, jadi dikirim walau botnya bermasalah.
+	if err := beat(ctx, cfg.HeartbeatURL); err != nil {
+		log.Printf("detak ke pemantau luar gagal: %v", err)
+	}
+	if tg == nil || cfg.APIToken == "" {
 		return nil
 	}
 	return watch.Watch{URL: "http://" + cfg.APIAddr, Token: cfg.APIToken, Dir: cfg.DataDir, Send: tg.Send,
-		Tries: 3, Pause: 20 * time.Second, Now: time.Now}.Run(ctx)
+		Tries: 3, Pause: 20 * time.Second, Now: time.Now, Boot: boot, Zone: cfg.Zone}.Run(ctx)
+}
+
+// beat menghubungi pemantau luar tanpa mengirim data apa pun.
+func beat(ctx context.Context, address string) error {
+	if address == "" {
+		return nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return errors.New("HEARTBEAT_URL tidak valid")
+	}
+	resp, err := webclient.New(10*time.Second, false).Do(req)
+	if err != nil {
+		// Siapa pun yang tahu alamatnya bisa memalsukan detak, jadi alamatnya tidak dicatat.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return err
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// boot mengembalikan id dan waktu server terakhir menyala.
+func boot() (string, time.Time) {
+	id, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return "", time.Time{}
+	}
+	var up float64
+	if s, err := os.ReadFile("/proc/uptime"); err != nil {
+		return "", time.Time{}
+	} else if _, err := fmt.Sscan(string(s), &up); err != nil {
+		return "", time.Time{}
+	}
+	return strings.TrimSpace(string(id)), time.Now().Add(-time.Duration(up * float64(time.Second)))
+}
+
+// farewell membedakan bot yang dihentikan sendiri dengan server yang sedang dimatikan.
+func farewell() string {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, _ := exec.CommandContext(ctx, "systemctl", "is-system-running").Output() // kode keluarnya bukan 0 saat dimatikan
+	if strings.TrimSpace(string(out)) == "stopping" {
+		return "Server sedang dimatikan atau restart\nBot berhenti dan stop loss tidak dijaga sampai server menyala lagi."
+	}
+	return "Bot berhenti\nStop loss tidak dijaga sampai bot menyala lagi."
+}
+
+// summary adalah satu baris keadaan bot untuk laporan per jam.
+func (s *shared) summary() string {
+	eng := s.engine.Load()
+	if eng == nil {
+		return ""
+	}
+	st, held := eng.Status(), 0
+	for _, p := range st.Pairs {
+		if p.Position != nil {
+			held++
+		}
+	}
+	line := fmt.Sprintf("Bot: mode %s, nilai akun Rp%.0f, memegang %d koin", modeNames[st.Mode], st.Equity, held)
+	switch {
+	case st.Paused:
+		line += ", pembelian dijeda"
+	case st.Halted:
+		line += ", batas rugi harian tercapai"
+	}
+	return line
 }
 
 var modeNames = map[string]string{mode.Watch: "pantau", mode.Paper: "simulasi", mode.Live: "uang sungguhan"}
@@ -146,6 +231,15 @@ func run() error {
 	sh.ranker = outlook.New(model, market, cfg.DataDir, cfg.Pairs, sh.scanner.Result)
 	go sh.scanner.Run(ctx)
 	go sh.ranker.Run(ctx)
+	// Laporan memakai candle 15 menit yang diunduh ranker.
+	if tg != nil && model != nil && cfg.HourlyReport {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			hourly.Reporter{Model: sh.agent, Dir: cfg.DataDir, Pairs: cfg.Pairs, Zone: cfg.Zone, Send: tg.Quiet, Bot: sh.summary, Now: time.Now}.Run(ctx)
+		}()
+		defer func() { stop(); <-done }() // sebelum antrean Telegram ditutup
+	}
 
 	last := ""
 	for {
@@ -170,7 +264,7 @@ func run() error {
 		last = now
 	}
 	log.Print("bot berhenti dengan rapi")
-	tg.Notify("Bot berhenti\nStop loss tidak dijaga sampai bot menyala lagi.")
+	tg.Notify(farewell())
 	return nil
 }
 
@@ -181,6 +275,7 @@ type shared struct {
 	modes   *mode.Switch
 	tg      *notify.Telegram
 	greeted bool
+	engine  atomic.Pointer[engine.Engine]
 	agent   *advisor.Agent
 	rl      string
 	scanner *scan.Scanner
@@ -277,6 +372,7 @@ func (s *shared) session(parent context.Context, m string) (left int, began bool
 	if err := s.modes.Begin(eng.Open, halt); err != nil {
 		return 0, false, fmt.Errorf("menyimpan mode: %w", err)
 	}
+	s.engine.Store(eng)
 	s.hello(m)
 	go acct.Run(ctx)
 	go report.Run(ctx)

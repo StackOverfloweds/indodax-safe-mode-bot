@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -156,4 +157,37 @@ func write(path string, since time.Time, cs []exchange.Candle) error {
 	}
 	atomicfile.SyncDir(filepath.Dir(path))
 	return nil
+}
+
+// Recent membaca candle terakhir (sekitar seribu) langsung dari disk, tanpa mengunduh dan tanpa
+// membaca seluruh file. Baris yang belum selesai ditulis dilewati.
+func Recent(dir, pair string, minutes int) ([]exchange.Candle, error) {
+	f, err := os.Open(Path(dir, pair, minutes))
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	size, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := f.Seek(max(0, size-64<<10), io.SeekStart); err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, err
+	}
+	_, rest, _ := strings.Cut(string(data), "\n") // baris pertama: "since" atau terpotong
+	var cs []exchange.Candle
+	for {
+		line, next, ended := strings.Cut(rest, "\n")
+		if !ended {
+			return cs, nil
+		}
+		if c, ok := parse(line); ok {
+			cs = append(cs, c)
+		}
+		rest = next
+	}
 }

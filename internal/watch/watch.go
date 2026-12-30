@@ -28,15 +28,20 @@ type Watch struct {
 	Tries int
 	Pause time.Duration
 	Now   func() time.Time
+	// Boot mengembalikan id dan waktu server terakhir menyala; id kosong = tidak diketahui.
+	Boot func() (string, time.Time)
+	Zone *time.Location
 }
 
 type state struct {
 	Since time.Time `json:"since"` // nol = bot sehat
 	Told  time.Time `json:"told"`
+	Boot  string    `json:"boot"`
+	Seen  time.Time `json:"seen"` // pemeriksaan terakhir
 }
 
-// Run memeriksa sekali. Keadaan disimpan hanya setelah pesannya terkirim, sehingga pesan yang
-// gagal dicoba lagi pada pemeriksaan berikutnya.
+// Run memeriksa sekali. Sebuah masalah dianggap sudah dikabarkan hanya setelah pesannya terkirim;
+// yang gagal dicoba lagi pada pemeriksaan berikutnya.
 func (w Watch) Run(ctx context.Context) error {
 	path := filepath.Join(w.Dir, "pantau.json")
 	var st state
@@ -53,6 +58,19 @@ func (w Watch) Run(ctx context.Context) error {
 		why = w.check(ctx)
 	}
 	now := w.Now()
+	if id, up := w.Boot(); id != "" {
+		if st.Boot != "" && st.Boot != id {
+			if err := w.Send(ctx, w.restarted(st.Seen, up, why)); err != nil {
+				return err
+			}
+		}
+		st.Boot = id
+	}
+	st.Seen = now
+	// Disimpan lebih dulu, agar kabar restart tidak terulang bila pesan berikutnya gagal.
+	if err := atomicfile.WriteJSON(path, st); err != nil {
+		return err
+	}
 	switch {
 	case why == "" && st.Since.IsZero():
 		return nil
@@ -60,7 +78,7 @@ func (w Watch) Run(ctx context.Context) error {
 		if err := w.Send(ctx, fmt.Sprintf("Bot berjalan lagi\nSebelumnya bermasalah sekitar %s.", length(now.Sub(st.Since)))); err != nil {
 			return err
 		}
-		return atomicfile.WriteJSON(path, state{})
+		return atomicfile.WriteJSON(path, state{Boot: st.Boot, Seen: now})
 	case !st.Since.IsZero() && now.Sub(st.Told) < remind:
 		return nil
 	}
@@ -72,6 +90,17 @@ func (w Watch) Run(ctx context.Context) error {
 	}
 	st.Told = now
 	return atomicfile.WriteJSON(path, st)
+}
+
+func (w Watch) restarted(seen, up time.Time, why string) string {
+	msg := "Server menyala lagi\nMenyala pukul " + up.In(w.Zone).Format("15.04 MST")
+	if off := up.Sub(seen); !seen.IsZero() && off > 0 {
+		msg += fmt.Sprintf(", setelah mati atau restart paling lama %s", length(off))
+	}
+	if why == "" {
+		return msg + ".\nBot trading sudah berjalan kembali."
+	}
+	return msg + ".\nBot trading BELUM berjalan."
 }
 
 // check mengembalikan masalahnya; kosong bila sehat.

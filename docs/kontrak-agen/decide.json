@@ -1,0 +1,2 @@
+{"candle_time": 18201600, "edge": 1.2, "buy_above": 0.31, "sell_below": -0.5, "enter": true, "stay": true, "votes": 0.8, "votes_stay": 0.9,
+ "factors": [{"name": "gerak 7 hari", "effect": 0.4}], "lessons": 3, "approved": true}

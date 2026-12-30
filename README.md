@@ -162,7 +162,8 @@ Tampilan webnya ada di repo [indodax-safe-mode-dashboard](https://github.com/Sta
 
 ### API
 
-Aktif bila `API_TOKEN` diisi (`openssl rand -hex 32`). Kontraknya: [docs/openapi.yaml](docs/openapi.yaml).
+Aktif bila `API_TOKEN` diisi (`openssl rand -hex 32`). Kontraknya: [docs/openapi.yaml](docs/openapi.yaml);
+kontrak dengan agen AI ada di [docs/kontrak-agen](docs/kontrak-agen).
 
 ```bash
 curl -H "Authorization: Bearer $API_TOKEN" http://127.0.0.1:8080/api/v1/status

@@ -6,6 +6,8 @@ on:
 permissions:
   contents: read
 jobs:
+  kontrak:
+    uses: StackOverfloweds/multifunction-infra/.github/workflows/kontrak.yml@staging
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10

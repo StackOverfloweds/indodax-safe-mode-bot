@@ -1,0 +1,15 @@
+[Unit]
+Description=Bot safe-mode
+Wants=safe-mode-agent.service
+After=safe-mode-agent.service
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=%h/safe-mode
+ExecStart=%h/safe-mode/bin/bot
+Restart=always
+RestartSec=10
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target

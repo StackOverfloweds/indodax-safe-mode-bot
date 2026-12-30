@@ -4,8 +4,10 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"log"
+	"os"
 	"os/signal"
 	"path/filepath"
 	"syscall"
@@ -20,18 +22,84 @@ import (
 	"safe-mode/internal/exchange/indodax"
 	"safe-mode/internal/exchange/paper"
 	"safe-mode/internal/mode"
+	"safe-mode/internal/notify"
 	"safe-mode/internal/outlook"
 	"safe-mode/internal/ratelimit"
 	"safe-mode/internal/risk"
 	"safe-mode/internal/scan"
 	"safe-mode/internal/store"
+	"safe-mode/internal/watch"
 )
 
 func main() {
 	log.SetFlags(log.Ldate | log.Ltime)
+	test := flag.Bool("tes-notifikasi", false, "mengirim satu pesan percobaan ke Telegram, tanpa menjalankan bot")
+	watching := flag.Bool("pantau", false, "memeriksa bot yang sedang berjalan sekali, lalu memberi tahu bila bermasalah")
+	flag.Parse()
+	if flag.NArg() > 0 {
+		log.Fatalf("argumen tidak dikenal: %s", flag.Arg(0))
+	}
+	if *test || *watching {
+		if err := alert(*test); err != nil {
+			log.Fatalf("notifikasi: %v", err)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		log.Fatalf("bot berhenti: %v", err)
 	}
+}
+
+// alert menjalankan -tes-notifikasi atau -pantau. Keduanya tidak menyentuh order maupun state bot.
+func alert(test bool) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	tg := notify.NewTelegram(notify.API, cfg.TelegramToken, cfg.TelegramChatID)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
+	defer cancel()
+	switch {
+	case test && tg == nil:
+		return errors.New("TELEGRAM_BOT_TOKEN atau TELEGRAM_CHAT_ID belum diisi di .env")
+	case test:
+		if err := tg.Send(ctx, "Percobaan berhasil. Notifikasi bot trading akan muncul di sini."); err != nil {
+			return err
+		}
+		log.Print("pesan percobaan terkirim")
+		return nil
+	case tg == nil || cfg.APIToken == "":
+		return nil
+	}
+	return watch.Watch{URL: "http://" + cfg.APIAddr, Token: cfg.APIToken, Dir: cfg.DataDir, Send: tg.Send,
+		Tries: 3, Pause: 20 * time.Second, Now: time.Now}.Run(ctx)
+}
+
+var modeNames = map[string]string{mode.Watch: "pantau", mode.Paper: "simulasi", mode.Live: "uang sungguhan"}
+
+// message menyusun pesan Telegram; kosong berarti tidak perlu dikirim.
+func message(m, kind, text string) string {
+	title := map[string]string{"buy": "Beli", "sell": "Jual", "warn": "Perhatian", "info": "Info"}[kind]
+	if title == "" { // order yang baru dipasang belum tentu terbeli
+		return ""
+	}
+	return title + " (" + modeNames[m] + ")\n" + text
+}
+
+// hello memberi tahu bot menyala. Bot yang terus gagal dan dimulai ulang tidak boleh membanjiri chat.
+func (s *shared) hello(m string) {
+	if s.greeted {
+		return
+	}
+	s.greeted = true
+	path := filepath.Join(s.cfg.DataDir, "terakhir-menyala")
+	if f, err := os.Stat(path); err == nil && time.Since(f.ModTime()) < 10*time.Minute {
+		return
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		log.Printf("notifikasi: %v", err)
+	}
+	s.tg.Notify("Bot menyala\nMode " + modeNames[m] + ".")
 }
 
 func run() error {
@@ -59,7 +127,13 @@ func run() error {
 	defer stop()
 
 	// Pemindai dan peringkat tidak bergantung pada mode, jadi tidak diulang saat berganti.
-	sh := &shared{cfg: cfg, market: market, modes: modes, agent: advisor.NewAgent(cfg.DLURL), rl: cfg.RLMode}
+	tg := notify.NewTelegram(notify.API, cfg.TelegramToken, cfg.TelegramChatID)
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		tg.Close(ctx)
+	}()
+	sh := &shared{cfg: cfg, market: market, modes: modes, tg: tg, agent: advisor.NewAgent(cfg.DLURL), rl: cfg.RLMode}
 	if cfg.DLURL == "" || cfg.Timeframe != 240 {
 		sh.rl = "off"
 	}
@@ -92,9 +166,11 @@ func run() error {
 			break
 		}
 		log.Printf("mode diganti: %s -> %s", now, next)
+		tg.Notify("Mode bot diganti\nDari " + modeNames[now] + " ke " + modeNames[next] + ".")
 		last = now
 	}
 	log.Print("bot berhenti dengan rapi")
+	tg.Notify("Bot berhenti\nStop loss tidak dijaga sampai bot menyala lagi.")
 	return nil
 }
 
@@ -103,6 +179,8 @@ type shared struct {
 	cfg     *config.Config
 	market  *indodax.Client
 	modes   *mode.Switch
+	tg      *notify.Telegram
+	greeted bool
 	agent   *advisor.Agent
 	rl      string
 	scanner *scan.Scanner
@@ -141,7 +219,12 @@ func (s *shared) session(parent context.Context, m string) (left int, began bool
 
 	ecfg := engine.Config{Mode: cfg.Mode(), Watch: cfg.Watch, Pairs: cfg.Pairs, Timeframe: cfg.Timeframe,
 		Interval: cfg.PollInterval, Policy: risk.FromConfig(&cfg), Sizing: cfg.DLSizing,
-		Candidates: s.scanner.Candidates, Order: s.ranker.Order}
+		Candidates: s.scanner.Candidates, Order: s.ranker.Order,
+		Notify: func(kind, text string) {
+			if msg := message(m, kind, text); msg != "" {
+				s.tg.Notify(msg)
+			}
+		}}
 	if cfg.DLURL != "" && cfg.Timeframe != 240 {
 		log.Print("prediksi deep learning dimatikan: modelnya hanya untuk candle 240 menit")
 	} else if cfg.DLURL != "" {
@@ -194,6 +277,7 @@ func (s *shared) session(parent context.Context, m string) (left int, began bool
 	if err := s.modes.Begin(eng.Open, halt); err != nil {
 		return 0, false, fmt.Errorf("menyimpan mode: %w", err)
 	}
+	s.hello(m)
 	go acct.Run(ctx)
 	go report.Run(ctx)
 	eng.Run(trading)

@@ -12,6 +12,7 @@ import (
 
 	"safe-mode/internal/advisor"
 	"safe-mode/internal/history"
+	"safe-mode/internal/notify"
 )
 
 type fake struct {
@@ -55,7 +56,7 @@ func TestReport(t *testing.T) {
 	r := Reporter{Model: m, Dir: dir, Pairs: []string{"btc_idr", "eth_idr", "trx_idr"}, Zone: time.FixedZone("WITA", 8*3600),
 		Bot: func() string { return "Bot: aman" }, Now: func() time.Time { return now }}
 	st := &state{}
-	step := func() string { return r.step(context.Background(), st) }
+	step := func() string { msg, _ := r.step(context.Background(), st); return msg }
 	has := func(msg string, want ...string) {
 		t.Helper()
 		for _, w := range want {
@@ -72,9 +73,9 @@ func TestReport(t *testing.T) {
 	}
 	put(t, dir, "trx_idr", 100)
 	first := step()
-	has(first, "Laporan 18.00 WITA\nBot: aman", "PERKIRAAN 18.00-19.00", "BTC condong naik (naik 10%, datar 82%, turun 8%)", "ETH condong turun",
-		"TRX tanpa arah", "208 pelajaran, berikutnya", "Belum lulus", "0,495 (acak 0,5), belum lebih baik")
-	if strings.Contains(first, "HASIL") {
+	has(first, "🌙 <b>Laporan 18.00 WITA</b>\nBot: aman", "Perkiraan 18.00-19.00", "Terbagi: 1 condong naik, 1 condong turun", "BTC    naik    10%  82%   8%", "ETH    turun ",
+		"TRX    - ", "bergerak besar: <b>ETH</b> (21%)", "<b>208</b> pelajaran, berikutnya", "Belum lulus", "0,495 (acak 0,5), belum lebih baik")
+	if strings.Contains(first, "Hasil ") {
 		t.Errorf("menilai perkiraan yang belum ada:\n%s", first)
 	}
 	if step() != "" {
@@ -85,8 +86,8 @@ func TestReport(t *testing.T) {
 	put(t, dir, "eth_idr", 100, 100.2)
 	put(t, dir, "trx_idr", 100, 99)
 	now, m.f.Lessons = now.Add(time.Hour), 847
-	has(step(), "HASIL PERKIRAAN 18.00-19.00\n1 benar, 1 salah", "✅ BTC dikira naik, hasilnya naik 1,50%", "❌ ETH dikira turun, hasilnya naik 0,20%",
-		"➖ TRX tanpa arah, hasilnya turun 1,00%", "24 jam: 1 dari 2 benar (50%", "PERKIRAAN 19.00-20.00", "847 pelajaran (+1)")
+	has(step(), "Hasil 18.00-19.00</b>\n⚖️ Seimbang: 1 benar, 1 salah", "✅ BTC    naik  ➜ ▲ 1,50%", "❌ ETH    turun ➜ ▲ 0,20%",
+		"➖ TRX    -     ➜ ▼ 1,00%", "▰▰▰▰▰▱▱▱▱▱ 24 jam: 50% dari 2", "Perkiraan 19.00-20.00", "<b>847</b> pelajaran (+1 🆕)")
 
 	// Bot mati dua jam: perkiraan lama tetap dinilai pada jam yang dijanjikan, bukan harga sekarang.
 	put(t, dir, "btc_idr", 100, 100, 90, 200, 200)
@@ -97,7 +98,7 @@ func TestReport(t *testing.T) {
 	}
 	now = ten.Add(4*time.Hour + 9*time.Minute) // TRX tidak punya candle: tidak ditunggu selamanya
 	msg := step()
-	has(msg, "HASIL PERKIRAAN 19.00-20.00\n1 benar, 1 salah", "BTC dikira naik, hasilnya turun 11,", "PERKIRAAN 22.00-23.00")
+	has(msg, "Hasil 19.00-20.00", "1 benar, 1 salah", "❌ BTC    naik  ➜ ▼ 11,", "Perkiraan 22.00-23.00")
 	if strings.Contains(msg, "TRX") {
 		t.Errorf("koin tanpa harga ikut dilaporkan:\n%s", msg)
 	}
@@ -113,11 +114,62 @@ func TestReport(t *testing.T) {
 	}
 }
 
+func TestNightIsSilentThenRecapped(t *testing.T) {
+	wita := time.FixedZone("WITA", 8*3600)
+	dir, now := t.TempDir(), time.Time{}
+	m := &fake{f: advisor.Forecast{Cost: 0.81, Lessons: 846, Coins: []advisor.CoinChances{chance("btc_idr", 0.1, 0.08), chance("eth_idr", 0.09, 0.12)}},
+		a: advisor.AgentStatus{Lessons: 208, NextLesson: ten.Add(100 * time.Hour), Error: "a < b"}}
+	taken := 0
+	r := Reporter{Model: m, Dir: dir, Pairs: []string{"btc_idr", "eth_idr"}, Zone: wita, Hours: notify.Hours{From: 7, To: 20, Zone: wita},
+		Night: func() []notify.Event {
+			taken++
+			return []notify.Event{{At: ten.Add(5 * time.Hour), Text: "🟢 <b>BELI BTC</b>\n📦 Jumlah 1"}}
+		}, Now: func() time.Time { return now }}
+	up := []float64{} // naik 1% tiap jam: BTC selalu benar, ETH selalu salah
+	for p := 100.0; len(up) < 20; p *= 1.01 {
+		up = append(up, p)
+	}
+	put(t, dir, "btc_idr", up...)
+	put(t, dir, "eth_idr", up...)
+	st := &state{Last: ten.Add(-time.Hour)} // catatan versi lama, tanpa jam kirim
+	sent := map[string]string{}
+	for h := range 16 { // 18.00 sampai 09.00
+		now = ten.Add(time.Duration(h)*time.Hour + 2*time.Minute)
+		if h == 6 {
+			m.f.Lessons = 847 // belajar tengah malam harus tetap tampak di rekap
+		}
+		msg, done := r.step(context.Background(), st)
+		if !done {
+			t.Fatalf("jam ke-%d dilewati", h)
+		}
+		if msg != "" {
+			sent[now.In(wita).Format("15")] = msg
+		}
+	}
+	if len(sent) != 5 || taken != 1 { // 18, 19, 07, 08, 09
+		t.Fatalf("%d laporan, rekap %d kali", len(sent), taken)
+	}
+	morning := sent["07"]
+	for _, w := range []string{"Rekap semalam", "30/12 19.00 sampai 31/12 07.00 WITA", "<b>23.00</b> 🟢 BELI BTC 📦 Jumlah 1", "12 dari 24 benar",
+		"19.00-20.00   1 benar  1 salah", "06.00-07.00 ", "BTC    ▲ 12,68%", "Perkiraan 07.00-08.00", "(+1 🆕)", "a &lt; b"} {
+		if !strings.Contains(morning, w) {
+			t.Errorf("rekap tidak memuat %q:\n%s", w, morning)
+		}
+	}
+	if strings.Contains(sent["08"], "Rekap") || !strings.Contains(sent["08"], "Hasil 07.00-08.00") || !strings.Contains(sent["18"], "Laporan") {
+		t.Errorf("laporan biasa:\n%s", sent["08"])
+	}
+	if n := len([]rune(morning)); n > 2500 {
+		t.Errorf("rekap %d huruf", n)
+	}
+}
+
 func TestScoresExpire(t *testing.T) {
 	st := &state{Scores: []tally{{At: ten.Add(-8 * 24 * time.Hour), Right: 9}, {At: ten.Add(-48 * time.Hour), Right: 1, Wrong: 3}, {At: ten.Add(-time.Hour), Right: 2}}}
 	var b strings.Builder
-	Reporter{Zone: time.UTC}.judge(&b, st, ten)
-	if s := b.String(); !strings.Contains(s, "24 jam: 2 dari 2") || !strings.Contains(s, "7 hari: 3 dari 6") || len(st.Scores) != 2 {
+	Reporter{Zone: time.UTC}.judge(st, ten)
+	totals(&b, st, ten)
+	if s := b.String(); !strings.Contains(s, "24 jam: 100% dari 2") || !strings.Contains(s, "7 hari: 50% dari 6") || len(st.Scores) != 2 {
 		t.Errorf("%s", s)
 	}
 }

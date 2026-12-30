@@ -29,11 +29,11 @@ func TestWatch(t *testing.T) {
 		fmt.Fprintf(w, `{"started_at":%q,"cycle":{"count":%d,"finished_at":%q}}`, at, count, at)
 	}))
 	defer srv.Close()
-	boot := "a"
+	boot, night, dawn := "a", false, now
 	var sent []string
 	var broken error
 	w := Watch{URL: srv.URL, Token: "tok", Dir: t.TempDir(), Tries: 3, Now: func() time.Time { return now },
-		Zone: time.UTC, Boot: func() (string, time.Time) { return boot, now.Add(-3 * time.Minute) },
+		Zone: time.UTC, Quiet: func(at time.Time) bool { return night && at.Before(dawn) }, Boot: func() (string, time.Time) { return boot, now.Add(-3 * time.Minute) },
 		Send: func(_ context.Context, m string) error {
 			if broken == nil {
 				sent = append(sent, m)
@@ -67,14 +67,14 @@ func TestWatch(t *testing.T) {
 	now = now.Add(remind)
 	step("diingatkan", "BAHAYA")
 	code = 200
-	step("pulih", "berjalan lagi\nSebelumnya bermasalah sekitar 6 jam 2 menit")
+	step("pulih", "berjalan lagi</b>\nSebelumnya bermasalah sekitar 6 jam 2 menit")
 	step("tenang")
 	age = 10 * time.Minute
 	step("macet", "berhenti sejak 10 menit")
 	age = time.Second
 	step("pulih lagi", "berjalan lagi")
 	boot, now = "b", now.Add(20*time.Minute)
-	step("server restart", "Menyala pukul 16.19 UTC, setelah mati atau restart paling lama 17 menit.\nBot trading sudah berjalan")
+	step("server restart", "Menyala pukul 16.19 UTC, setelah mati atau restart paling lama 17 menit.\n✅ Bot trading sudah berjalan")
 	step("restart dikabarkan sekali")
 	boot, broken = "c", errors.New("telegram mati")
 	step("kabar restart gagal")
@@ -83,5 +83,10 @@ func TestWatch(t *testing.T) {
 	count = 0
 	step("baru menyala")
 	srv.Close()
+	night, dawn = true, now.Add(10*time.Minute)
 	step("mati", "tidak menjawab")
+	step("malam: tidak diulang")
+	now = dawn
+	step("pagi: yang masih mati dikabarkan segera", "BAHAYA")
+	step("pagi: sekali saja")
 }

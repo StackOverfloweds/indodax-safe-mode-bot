@@ -64,6 +64,7 @@ type Config struct {
 
 	TelegramToken, TelegramChatID string // kosong = tanpa notifikasi
 	HourlyReport                  bool
+	NotifyFrom, NotifyTo          int            // jam pesan boleh dikirim
 	Zone                          *time.Location // zona waktu di pesan
 	HeartbeatURL                  string         // pemantau di luar server; kosong = nonaktif
 
@@ -163,6 +164,17 @@ func FromEnv(getenv func(string) string) (*Config, error) {
 	var err error
 	if cfg.Zone, err = time.LoadLocation(r.str("NOTIFY_TIMEZONE", "Asia/Jakarta")); err != nil {
 		r.fail("NOTIFY_TIMEZONE tidak dikenal; contoh: Asia/Jakarta, Asia/Makassar, Asia/Jayapura")
+	}
+	hours := r.str("NOTIFY_HOURS", "7-20")
+	if a, b, ok := strings.Cut(hours, "-"); ok {
+		from, err1 := strconv.Atoi(strings.TrimSpace(a))
+		to, err2 := strconv.Atoi(strings.TrimSpace(b))
+		if err1 == nil && err2 == nil && from >= 0 && from < to && to <= 24 {
+			cfg.NotifyFrom, cfg.NotifyTo = from, to
+		}
+	}
+	if cfg.NotifyTo == 0 {
+		r.fail("NOTIFY_HOURS: %q tidak valid; contoh: 7-20, atau 0-24 untuk selalu", hours)
 	}
 	if cfg.HeartbeatURL != "" && !strings.HasPrefix(cfg.HeartbeatURL, "https://") {
 		r.fail("HEARTBEAT_URL harus diawali https://")

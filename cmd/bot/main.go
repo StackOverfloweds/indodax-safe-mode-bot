@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"html"
 	"log"
 	"net/http"
 	"net/url"
@@ -66,11 +67,11 @@ func alert(test bool) error {
 	tg := notify.NewTelegram(notify.API, cfg.TelegramToken, cfg.TelegramChatID)
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
 	defer cancel()
-	switch {
+	switch { // percobaan diminta pengguna, jadi dikirim kapan pun
 	case test && tg == nil:
 		return errors.New("TELEGRAM_BOT_TOKEN atau TELEGRAM_CHAT_ID belum diisi di .env")
 	case test:
-		if err := tg.Send(ctx, "Percobaan berhasil. Notifikasi bot trading akan muncul di sini."); err != nil {
+		if err := tg.Send(ctx, "🔔 <b>Percobaan berhasil</b>\nNotifikasi bot trading akan muncul di sini."); err != nil {
 			return err
 		}
 		log.Print("pesan percobaan terkirim")
@@ -83,8 +84,22 @@ func alert(test bool) error {
 	if tg == nil || cfg.APIToken == "" {
 		return nil
 	}
+	hours, night := notifyHours(cfg), notify.NewNight(cfg.DataDir)
+	tg.During(hours, night)
+	// Biasanya rekap malam ikut laporan pertama pagi. Bila botnya mati, dikirim dari sini.
+	if now := time.Now(); !hours.Quiet(now) && now.Sub(hours.Opening(now)) > 15*time.Minute {
+		if events := night.Take(); len(events) > 0 {
+			if err := tg.Send(ctx, "🌙 <b>Kejadian semalam</b>\n"+notify.List(events, cfg.Zone)); err != nil {
+				return errors.Join(err, night.Add(events...))
+			}
+		}
+	}
 	return watch.Watch{URL: "http://" + cfg.APIAddr, Token: cfg.APIToken, Dir: cfg.DataDir, Send: tg.Send,
-		Tries: 3, Pause: 20 * time.Second, Now: time.Now, Boot: boot, Zone: cfg.Zone}.Run(ctx)
+		Tries: 3, Pause: 20 * time.Second, Now: time.Now, Boot: boot, Zone: cfg.Zone, Quiet: hours.Quiet}.Run(ctx)
+}
+
+func notifyHours(cfg *config.Config) notify.Hours {
+	return notify.Hours{From: cfg.NotifyFrom, To: cfg.NotifyTo, Zone: cfg.Zone}
 }
 
 // beat menghubungi pemantau luar tanpa mengirim data apa pun.
@@ -133,9 +148,9 @@ func farewell() string {
 	defer cancel()
 	out, _ := exec.CommandContext(ctx, "systemctl", "is-system-running").Output() // kode keluarnya bukan 0 saat dimatikan
 	if strings.TrimSpace(string(out)) == "stopping" {
-		return "Server sedang dimatikan atau restart\nBot berhenti dan stop loss tidak dijaga sampai server menyala lagi."
+		return "🔌 <b>Server sedang dimatikan atau restart</b>\n🛡 Stop loss tidak dijaga sampai server menyala lagi."
 	}
-	return "Bot berhenti\nStop loss tidak dijaga sampai bot menyala lagi."
+	return "⏹ <b>Bot berhenti</b>\n🛡 Stop loss tidak dijaga sampai bot menyala lagi."
 }
 
 // summary adalah satu baris keadaan bot untuk laporan per jam.
@@ -150,25 +165,53 @@ func (s *shared) summary() string {
 			held++
 		}
 	}
-	line := fmt.Sprintf("Bot: mode %s, nilai akun Rp%.0f, memegang %d koin", modeNames[st.Mode], st.Equity, held)
+	line := fmt.Sprintf("💼 <b>Rp%s</b> · %s · memegang %d koin", rupiah(st.Equity), modeNames[st.Mode], held)
 	switch {
 	case st.Paused:
-		line += ", pembelian dijeda"
+		line += "\n⏸ Pembelian sedang dijeda"
 	case st.Halted:
-		line += ", batas rugi harian tercapai"
+		line += "\n⛔ Batas rugi harian tercapai"
 	}
 	return line
 }
 
 var modeNames = map[string]string{mode.Watch: "pantau", mode.Paper: "simulasi", mode.Live: "uang sungguhan"}
 
+func rupiah(v float64) string {
+	s := fmt.Sprintf("%.0f", v)
+	for i := len(s) - 3; i > 0 && s[i-1] != '-'; i -= 3 {
+		s = s[:i] + "." + s[i:]
+	}
+	return s
+}
+
+var details = strings.NewReplacer(" @ ", "\n💵 Harga ", ", stop loss ", "\n🛡 Stop loss ", ". Hasil ", "\n📊 Hasil ", "terbeli ", "📦 Jumlah ", "terjual ", "📦 Jumlah ")
+
 // message menyusun pesan Telegram; kosong berarti tidak perlu dikirim.
 func message(m, kind, text string) string {
-	title := map[string]string{"buy": "Beli", "sell": "Jual", "warn": "Perhatian", "info": "Info"}[kind]
-	if title == "" { // order yang baru dipasang belum tentu terbeli
+	coin := ""
+	if pair, rest, ok := strings.Cut(text, ": "); ok && exchange.ValidPair(pair) {
+		coin, text = " "+strings.ToUpper(strings.TrimSuffix(pair, "_idr")), rest
+	}
+	text = html.EscapeString(text)
+	title := ""
+	switch kind {
+	case "buy":
+		title, text = "🟢 <b>BELI"+coin+"</b>", details.Replace(text)
+	case "sell":
+		title = "💰 <b>JUAL" + coin + ", UNTUNG</b>"
+		if strings.Contains(text, "(-") {
+			title = "🔻 <b>JUAL" + coin + ", RUGI</b>"
+		}
+		text = details.Replace(text)
+	case "warn":
+		title = "⚠️ <b>PERHATIAN" + coin + "</b>"
+	case "info":
+		title = "ℹ️ <b>Info" + coin + "</b>"
+	default: // order yang baru dipasang belum tentu terbeli
 		return ""
 	}
-	return title + " (" + modeNames[m] + ")\n" + text
+	return title + "\n" + text + "\n<i>Mode " + modeNames[m] + "</i>"
 }
 
 // hello memberi tahu bot menyala. Bot yang terus gagal dan dimulai ulang tidak boleh membanjiri chat.
@@ -184,7 +227,7 @@ func (s *shared) hello(m string) {
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		log.Printf("notifikasi: %v", err)
 	}
-	s.tg.Notify("Bot menyala\nMode " + modeNames[m] + ".")
+	s.tg.Notify("🚀 <b>Bot menyala</b>\nMode " + modeNames[m] + ", siap memantau pasar.")
 }
 
 func run() error {
@@ -212,7 +255,7 @@ func run() error {
 	defer stop()
 
 	// Pemindai dan peringkat tidak bergantung pada mode, jadi tidak diulang saat berganti.
-	tg := notify.NewTelegram(notify.API, cfg.TelegramToken, cfg.TelegramChatID)
+	tg := notify.NewTelegram(notify.API, cfg.TelegramToken, cfg.TelegramChatID).During(notifyHours(cfg), notify.NewNight(cfg.DataDir))
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
@@ -236,7 +279,8 @@ func run() error {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			hourly.Reporter{Model: sh.agent, Dir: cfg.DataDir, Pairs: cfg.Pairs, Zone: cfg.Zone, Send: tg.Quiet, Bot: sh.summary, Now: time.Now}.Run(ctx)
+			hourly.Reporter{Model: sh.agent, Dir: cfg.DataDir, Pairs: cfg.Pairs, Hours: notifyHours(cfg), Night: notify.NewNight(cfg.DataDir).Take,
+				Zone: cfg.Zone, Send: tg.Silent, Bot: sh.summary, Now: time.Now}.Run(ctx)
 		}()
 		defer func() { stop(); <-done }() // sebelum antrean Telegram ditutup
 	}
@@ -260,7 +304,7 @@ func run() error {
 			break
 		}
 		log.Printf("mode diganti: %s -> %s", now, next)
-		tg.Notify("Mode bot diganti\nDari " + modeNames[now] + " ke " + modeNames[next] + ".")
+		tg.Notify("🔀 <b>Mode bot diganti</b>\n" + modeNames[now] + " ➜ <b>" + modeNames[next] + "</b>")
 		last = now
 	}
 	log.Print("bot berhenti dengan rapi")

@@ -1,0 +1,10 @@
+[Unit]
+Description=Pemeriksaan berkala bot safe-mode
+
+[Timer]
+OnStartupSec=4min
+OnUnitInactiveSec=2min
+OnActiveSec=2min
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=Layanan agen safe-mode
+
+[Service]
+WorkingDirectory=%h/safe-mode/prediction_service
+Environment=DL_PORT=8000 DATA_DIR=%h/safe-mode/data OPENBLAS_NUM_THREADS=1
+ExecStart=%h/safe-mode/prediction_service/.venv/bin/python app.py
+Restart=always
+RestartSec=10
+Nice=10
+MemoryMax=900M
+
+[Install]
+WantedBy=default.target

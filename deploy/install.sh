@@ -18,22 +18,29 @@ for f in "$NEW"/prediction_service/*; do
     cmp -s "$f" "prediction_service/$(basename "$f")" || agent=true
 done
 
-# Layanan cadangan. Kegagalannya hanya diperingatkan, karena bot tetap bisa berjalan tanpanya.
+# Definisi layanan dan cadangan hasil belajar. Kegagalannya hanya diperingatkan, karena bot yang
+# sudah terpasang tetap bisa berjalan tanpanya.
+units() {
+    local dir=$HOME/.config/systemd/user
+    mkdir -p "$dir" && cp "$NEW"/layanan/* "$dir/" && systemctl --user daemon-reload &&
+        systemctl --user enable -q safe-mode-pulihkan.service safe-mode-agent.service safe-mode-bot.service ||
+        echo "::warning::Definisi layanan gagal dipasang."
+}
 backup() {
-    local units=$HOME/.config/systemd/user
-    mkdir -p "$units" && cp "$NEW"/layanan/* "$units/" && systemctl --user daemon-reload &&
-        systemctl --user enable -q safe-mode-pulihkan.service &&
-        systemctl --user enable -q --now safe-mode-cadangan.timer &&
+    systemctl --user enable -q --now safe-mode-cadangan.timer &&
         systemctl --user start safe-mode-cadangan.service &&
         echo "Cadangan hasil belajar tersimpan." || echo "::warning::Cadangan hasil belajar gagal dibuat."
 }
 
+units
 $bot || $agent || { echo "Tidak ada perubahan program."; backup; exit 0; }
 
 rm -rf "$OLD"
 mkdir -p "$OLD/prediction_service"
-cp -p bin/bot "$OLD/bot"
-cp -p prediction_service/*.py prediction_service/requirements.txt "$OLD/prediction_service/"
+if [ -f bin/bot ]; then # tidak ada di server yang baru disiapkan
+    cp -p bin/bot "$OLD/bot"
+    cp -p prediction_service/*.py prediction_service/requirements.txt "$OLD/prediction_service/"
+fi
 
 # put <folder rilis>. mv membuat pergantiannya utuh walau program sedang berjalan.
 # "|| return" perlu karena set -e tidak berlaku di dalam if.
@@ -76,7 +83,9 @@ if put "$NEW" && start && healthy; then
     exit 0
 fi
 
-echo "Versi baru tidak berjalan, mengembalikan versi lama."
+echo "Versi baru tidak berjalan."
 journalctl --user -u safe-mode-bot -u safe-mode-agent -n 15 --no-pager -o cat 2>/dev/null | cut -c1-200 || true
+[ -f "$OLD/bot" ] || { echo "Tidak ada versi lama untuk dikembalikan."; exit 1; }
+echo "Mengembalikan versi lama."
 put "$OLD" && start && healthy && echo "Versi lama berjalan lagi." || echo "BAHAYA: versi lama juga tidak berjalan."
 exit 1

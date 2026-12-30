@@ -10,7 +10,7 @@ import agent as A
 import app
 import forecast as FC
 from oracle import Oracle, tail
-from test_agent import candles, write
+from test_agent import candles, same_shape, write
 
 
 class Model(unittest.TestCase):
@@ -103,6 +103,8 @@ class Service(unittest.TestCase):
         c = app.create_app(self.dir, None, o).test_client()
         r = c.get("/v1/forecast?pairs=a_idr,tidakada_idr").json
         self.assertEqual([x["pair"] for x in r["coins"]], ["a_idr"])
+        same_shape(self, r, "forecast")
+        self.assertTrue(r["horizons"])
         self.assertEqual([x["horizon"] for x in r["coins"][0]["outlook"]], ["4 jam", "1 hari", "7 hari", "30 hari"])
         for bad in ("../a_idr", "a_idr,B_idr", "a_idr%0a"):
             self.assertEqual(c.get("/v1/forecast?pairs=" + bad).status_code, 400)

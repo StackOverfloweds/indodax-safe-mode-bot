@@ -1,0 +1,4 @@
+{"lessons": 3, "learned_until": 1767000000, "next_lesson": 1767600000, "approved": true, "error": "contoh", "data_until": 1767000000, "since": 1672531200,
+ "years": [{"year": "2025", "agent": {"hasil": 1.5, "drawdown": 2.5, "sharpe": 0.5, "trade": 7}, "trend": {"hasil": 1.1, "drawdown": 2.1, "sharpe": 0.1, "trade": 4}}],
+ "recent": {"agent": {"hasil": 1.6, "drawdown": 2.6, "sharpe": 0.6, "trade": 8}, "trend": {"hasil": 1.2, "drawdown": 2.2, "sharpe": 0.2, "trade": 5}},
+ "curve": [[1672545600, 1.01, 0.99]]}

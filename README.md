@@ -169,8 +169,9 @@ menit dari luar prosesnya dan memberi tahu bila bot mati atau macet, atau server
 ke depan, dan benar atau salahnya perkiraan sebelumnya. Yang dinilai adalah arah naik atau turun. Perkiraan ini tidak
 memicu beli atau jual, dan sampai Desember 2026 arahnya belum lebih baik dari tebakan acak (skor 0,495; acak 0,5).
 
-**Jam pengiriman** diatur `NOTIFY_HOURS` (bawaan 7-20). Di luar jam itu tidak ada pesan sama sekali, termasuk
-peringatan bot mati. Kejadian malam dan hasil perkiraannya dirangkum di laporan pertama pagi.
+**Jam pengiriman** diatur `NOTIFY_HOURS` (bawaan 7-22). Di luar jam itu hanya pesan bahaya yang dikirim: bot mati atau
+macet (dan saat pulih), serta masalah pada mode uang sungguhan ketika bot memegang koin atau batas rugi harian tercapai.
+Kejadian lain dan hasil perkiraannya dirangkum di laporan pertama pagi.
 
 **Server mati total** tidak bisa mengirim pesan sendiri. Buat pemantau di luar server, misalnya di
 [healthchecks.io](https://healthchecks.io), sambungkan ke Telegram, lalu isi alamat ping-nya di `HEARTBEAT_URL`.

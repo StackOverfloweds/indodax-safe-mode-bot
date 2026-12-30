@@ -1,5 +1,6 @@
 """Jalankan: python -m unittest"""
 
+import json
 import os
 import tempfile
 import unittest
@@ -24,6 +25,27 @@ def write(folder, coins):
     for name, c in coins.items():
         with open(os.path.join(folder, "candles", name + "_240.csv"), "w") as f:
             f.write("since,0\n" + "".join(f"{int(r[0])}," + ",".join(repr(float(v)) for v in r[1:]) + "\n" for r in c))
+
+
+def same_shape(test, real, name):
+    """Jawaban asli harus berbentuk sama dengan contoh yang diuji di sisi bot. Daftar kosong dan null dilewati."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs", "kontrak-agen", name + ".json")) as f:
+        example = json.load(f)
+
+    def check(a, b, at):
+        if a is None or b is None:
+            return
+        number = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+        test.assertTrue(type(a) is type(b) or (number(a) and number(b)), f"{at}: {a!r} dan contoh {b!r}")
+        if isinstance(a, dict):
+            test.assertEqual(sorted(a), sorted(b), at)
+            for k in a:
+                check(a[k], b[k], f"{at}.{k}")
+        elif isinstance(a, list):
+            for v in a[:3]:
+                check(v, b[0], at + "[]")
+
+    check(real, example, name)
 
 
 class Data(unittest.TestCase):
@@ -162,9 +184,17 @@ class Service(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.json)
         self.assertEqual((len(r.json["factors"]), r.json["approved"], r.json["candle_time"]), (3, False, 1599 * A.STEP))
         self.assertEqual(r.json["enter"], r.json["edge"] > r.json["buy_above"])
+        same_shape(self, r.json, "decide")
         self.assertEqual(c.post("/v1/decide", json={}).status_code, 400)
         self.assertEqual(c.post("/v1/predict", json={}).status_code, 404)
         st = c.get("/v1/agent").json
+        same_shape(self, st, "agent")
+        # Riwayat uji terlalu pendek untuk rapor, jadi bentuknya diperiksa dengan angka buatan.
+        score = {"agen": A.stats(np.array([1.0, 1.1, 1.05]), 2), "tren": A.stats(np.array([1.0, 1.1, 1.05]), 2)}
+        s.report = {**s.report, "tahun": {"2025": score}, "dua_tahun": score}
+        full = c.get("/v1/agent").json
+        same_shape(self, full, "agent")
+        self.assertTrue(full["years"] and full["recent"] and full["curve"])
         self.assertEqual((st["lessons"], st["approved"], st["error"]), (2, False, ""))
         self.assertEqual(c.get("/health").json["agent"], True)
 

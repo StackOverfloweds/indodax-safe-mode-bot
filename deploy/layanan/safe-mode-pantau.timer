@@ -2,7 +2,7 @@
 Description=Pemeriksaan berkala bot safe-mode
 
 [Timer]
-OnStartupSec=4min
+OnStartupSec=3min
 OnUnitInactiveSec=2min
 OnActiveSec=2min
 

@@ -18,11 +18,16 @@ import (
 
 const API = "https://api.telegram.org"
 
+type message struct {
+	text  string
+	quiet bool
+}
+
 // Telegram mengirim pesan dari antrean di latar belakang.
 type Telegram struct {
 	endpoint, chatID string
 	http             *http.Client
-	queue            chan string
+	queue            chan message
 	done             chan struct{}
 	waits            []time.Duration // jeda sebelum mencoba lagi
 }
@@ -33,15 +38,15 @@ func NewTelegram(baseURL, token, chatID string) *Telegram {
 		return nil
 	}
 	t := &Telegram{endpoint: baseURL + "/bot" + token + "/sendMessage", chatID: chatID,
-		http: webclient.New(10*time.Second, true), queue: make(chan string, 64), done: make(chan struct{}),
+		http: webclient.New(10*time.Second, true), queue: make(chan message, 64), done: make(chan struct{}),
 		waits: []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute}}
 	go func() {
 		defer close(t.done)
 		for msg := range t.queue {
-			err := t.Send(context.Background(), msg)
+			err := t.post(context.Background(), msg)
 			for i := 0; i < len(t.waits) && retry(err); i++ {
 				time.Sleep(t.waits[i])
-				err = t.Send(context.Background(), msg)
+				err = t.post(context.Background(), msg)
 			}
 			if err != nil {
 				log.Printf("telegram: %v", err)
@@ -52,7 +57,12 @@ func NewTelegram(baseURL, token, chatID string) *Telegram {
 }
 
 // Notify tidak pernah menunggu; pesan dibuang bila antrean penuh.
-func (t *Telegram) Notify(msg string) {
+func (t *Telegram) Notify(msg string) { t.push(message{text: msg}) }
+
+// Quiet seperti Notify, tetapi ponsel tidak berbunyi. Untuk laporan rutin.
+func (t *Telegram) Quiet(msg string) { t.push(message{msg, true}) }
+
+func (t *Telegram) push(msg message) {
 	if t == nil {
 		return
 	}
@@ -102,7 +112,11 @@ func retry(err error) bool {
 
 // Send mengirim satu pesan dan menunggu jawabannya.
 func (t *Telegram) Send(ctx context.Context, msg string) error {
-	body, _ := json.Marshal(map[string]string{"chat_id": t.chatID, "text": msg})
+	return t.post(ctx, message{text: msg})
+}
+
+func (t *Telegram) post(ctx context.Context, msg message) error {
+	body, _ := json.Marshal(map[string]any{"chat_id": t.chatID, "text": msg.text, "disable_notification": msg.quiet})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.endpoint, bytes.NewReader(body))
 	if err != nil {
 		return errors.New("alamat Telegram tidak valid") // error aslinya memuat token

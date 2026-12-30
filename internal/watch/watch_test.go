@@ -29,9 +29,11 @@ func TestWatch(t *testing.T) {
 		fmt.Fprintf(w, `{"started_at":%q,"cycle":{"count":%d,"finished_at":%q}}`, at, count, at)
 	}))
 	defer srv.Close()
+	boot := "a"
 	var sent []string
 	var broken error
 	w := Watch{URL: srv.URL, Token: "tok", Dir: t.TempDir(), Tries: 3, Now: func() time.Time { return now },
+		Zone: time.UTC, Boot: func() (string, time.Time) { return boot, now.Add(-3 * time.Minute) },
 		Send: func(_ context.Context, m string) error {
 			if broken == nil {
 				sent = append(sent, m)
@@ -71,6 +73,13 @@ func TestWatch(t *testing.T) {
 	step("macet", "berhenti sejak 10 menit")
 	age = time.Second
 	step("pulih lagi", "berjalan lagi")
+	boot, now = "b", now.Add(20*time.Minute)
+	step("server restart", "Menyala pukul 16.19 UTC, setelah mati atau restart paling lama 17 menit.\nBot trading sudah berjalan")
+	step("restart dikabarkan sekali")
+	boot, broken = "c", errors.New("telegram mati")
+	step("kabar restart gagal")
+	broken = nil
+	step("kabar restart dicoba lagi", "Server menyala lagi")
 	count = 0
 	step("baru menyala")
 	srv.Close()

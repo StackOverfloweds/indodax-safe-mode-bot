@@ -163,8 +163,15 @@ Model prediksi gejolak (`make train`) tetap tersedia sebagai informasi tambahan.
 
 Pesan dikirim saat koin terbeli atau terjual, ada masalah, mode berganti, dan bot menyala atau berhenti.
 Telegram yang tidak menjawab tidak menghambat trading. Di server, `safe-mode-pantau.timer` memeriksa bot setiap dua
-menit dari luar prosesnya dan memberi tahu bila bot mati atau macet. Bila seluruh server atau internetnya mati,
-tidak ada yang bisa mengirim pesan.
+menit dari luar prosesnya dan memberi tahu bila bot mati atau macet, atau server baru menyala lagi.
+
+**Laporan per jam** (tanpa bunyi, `HOURLY_REPORT=false` untuk mematikan) berisi perkembangan belajar, perkiraan satu jam
+ke depan, dan benar atau salahnya perkiraan sebelumnya. Yang dinilai adalah arah naik atau turun. Perkiraan ini tidak
+memicu beli atau jual, dan sampai Desember 2026 arahnya belum lebih baik dari tebakan acak (skor 0,495; acak 0,5).
+
+**Server mati total** tidak bisa mengirim pesan sendiri. Buat pemantau di luar server, misalnya di
+[healthchecks.io](https://healthchecks.io), sambungkan ke Telegram, lalu isi alamat ping-nya di `HEARTBEAT_URL`.
+Server menghubunginya setiap dua menit; pemantau itu memberi tahu bila server berhenti menghubungi.
 
 ## Dashboard
 
@@ -208,6 +215,7 @@ layanan agen berjalan sebagai layanan systemd pengguna: `safe-mode-bot` dan `saf
 | `internal/engine` | Siklus trading |
 | `internal/store` | State dan riwayat trade di `data/` |
 | `internal/api` | REST API untuk dashboard |
+| `internal/hourly` | Laporan per jam: belajar, perkiraan, dan hasilnya |
 | `internal/notify` | Notifikasi Telegram |
 | `internal/watch` | Pemantau yang berjalan di luar proses bot |
 | `internal/webclient` | Klien HTTP yang pulih setelah jaringan berpindah |

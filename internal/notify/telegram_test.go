@@ -19,11 +19,12 @@ func TestTelegram(t *testing.T) {
 		var m struct {
 			ChatID string `json:"chat_id"`
 			Text   string `json:"text"`
+			Quiet  bool   `json:"disable_notification"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&m)
 		mu.Lock()
 		defer mu.Unlock()
-		if r.URL.Path != "/botrahasia/sendMessage" || m.ChatID != "42" {
+		if r.URL.Path != "/botrahasia/sendMessage" || m.ChatID != "42" || m.Quiet != (m.Text == "d") {
 			t.Errorf("permintaan %s %+v", r.URL.Path, m)
 		}
 		got = append(got, m.Text)
@@ -32,9 +33,10 @@ func TestTelegram(t *testing.T) {
 	defer srv.Close()
 	b := NewTelegram(srv.URL, "rahasia", "42")
 	b.waits = []time.Duration{time.Millisecond}
-	for _, m := range []string{"a", "b", "c", "d"} {
+	for _, m := range []string{"a", "b", "c"} {
 		b.Notify(m)
 	}
+	b.Quiet("d")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	b.Close(ctx)

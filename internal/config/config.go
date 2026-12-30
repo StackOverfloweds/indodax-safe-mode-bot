@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata" // server minimal bisa tidak punya data zona waktu
 
 	"github.com/joho/godotenv"
 
@@ -62,6 +63,9 @@ type Config struct {
 	RLMode   string // agen: decide, watch, off
 
 	TelegramToken, TelegramChatID string // kosong = tanpa notifikasi
+	HourlyReport                  bool
+	Zone                          *time.Location // zona waktu di pesan
+	HeartbeatURL                  string         // pemantau di luar server; kosong = nonaktif
 
 	APIAddr     string
 	APIToken    string
@@ -149,10 +153,19 @@ func FromEnv(getenv func(string) string) (*Config, error) {
 
 		TelegramToken:  r.str("TELEGRAM_BOT_TOKEN", ""),
 		TelegramChatID: r.str("TELEGRAM_CHAT_ID", ""),
+		HourlyReport:   r.boolean("HOURLY_REPORT", true),
+		HeartbeatURL:   r.str("HEARTBEAT_URL", ""),
 
 		APIAddr:     r.str("API_ADDR", "127.0.0.1:8080"),
 		APIToken:    r.str("API_TOKEN", ""),
 		CORSOrigins: r.list("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"),
+	}
+	var err error
+	if cfg.Zone, err = time.LoadLocation(r.str("NOTIFY_TIMEZONE", "Asia/Jakarta")); err != nil {
+		r.fail("NOTIFY_TIMEZONE tidak dikenal; contoh: Asia/Jakarta, Asia/Makassar, Asia/Jayapura")
+	}
+	if cfg.HeartbeatURL != "" && !strings.HasPrefix(cfg.HeartbeatURL, "https://") {
+		r.fail("HEARTBEAT_URL harus diawali https://")
 	}
 	r.check(cfg)
 	if !cfg.DryRun && !cfg.PaperOnly {

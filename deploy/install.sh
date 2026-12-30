@@ -17,7 +17,18 @@ cmp -s "$NEW/bot" bin/bot || bot=true
 for f in "$NEW"/prediction_service/*; do
     cmp -s "$f" "prediction_service/$(basename "$f")" || agent=true
 done
-$bot || $agent || { echo "Tidak ada perubahan program."; exit 0; }
+
+# Layanan cadangan. Kegagalannya hanya diperingatkan, karena bot tetap bisa berjalan tanpanya.
+backup() {
+    local units=$HOME/.config/systemd/user
+    mkdir -p "$units" && cp "$NEW"/layanan/* "$units/" && systemctl --user daemon-reload &&
+        systemctl --user enable -q safe-mode-pulihkan.service &&
+        systemctl --user enable -q --now safe-mode-cadangan.timer &&
+        systemctl --user start safe-mode-cadangan.service &&
+        echo "Cadangan hasil belajar tersimpan." || echo "::warning::Cadangan hasil belajar gagal dibuat."
+}
+
+$bot || $agent || { echo "Tidak ada perubahan program."; backup; exit 0; }
 
 rm -rf "$OLD"
 mkdir -p "$OLD/prediction_service"
@@ -61,6 +72,7 @@ healthy() {
 
 if put "$NEW" && start && healthy; then
     echo "Terpasang. Bot dimulai ulang: ya, agen dimulai ulang: $($agent && echo ya || echo tidak)."
+    backup
     exit 0
 fi
 

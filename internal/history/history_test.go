@@ -50,6 +50,8 @@ func TestLoadUsesCache(t *testing.T) {
 	for name, cut := range map[string][]byte{
 		"tiga candle hilang": bytes.Join(lines[:len(lines)-4], nil),
 		"baris terpotong":    full[:len(full)-9],
+		"ekor berisi nol":    append(bytes.Clone(full[:len(full)-200]), make([]byte, 200)...),
+		"tengah rusak":       append(append(bytes.Join(lines[:500], nil), "0,0\n"...), bytes.Join(lines[500:], nil)...),
 		"baris ganda":        append(bytes.Clone(full), lines[len(lines)-2]...),
 	} {
 		os.WriteFile(path, cut, 0o600)
@@ -59,8 +61,10 @@ func TestLoadUsesCache(t *testing.T) {
 			t.Errorf("%s: %d candle, %v", name, len(c), err)
 		}
 	}
-	os.WriteFile(Path(dir, "btc_idr", 60), []byte("since,1\n1,2,3\n"), 0o600)
-	if _, err := Load(ctx, src, dir, "btc_idr", 60, from); err == nil {
-		t.Error("cache rusak diterima")
+	for _, head := range []string{"", "\x00\x00\x00\n", "1,2,3,4,5,6\n"} {
+		os.WriteFile(path, []byte(head), 0o600)
+		if _, err := Load(ctx, src, dir, "btc_idr", 60, from); err == nil {
+			t.Errorf("baris pertama %q diterima", head)
+		}
 	}
 }

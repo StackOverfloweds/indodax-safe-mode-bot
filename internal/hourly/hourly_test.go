@@ -73,8 +73,8 @@ func TestReport(t *testing.T) {
 	}
 	put(t, dir, "trx_idr", 100)
 	first := step()
-	has(first, "🌙 <b>Laporan 18.00 WITA</b>\nBot: aman", "Perkiraan 18.00-19.00", "Terbagi: 1 condong naik, 1 condong turun", "BTC    naik    10%  82%   8%", "ETH    turun ",
-		"TRX    - ", "bergerak besar: <b>ETH</b> (21%)", "<b>208</b> pelajaran, berikutnya", "Belum lulus", "0,495 (acak 0,5), belum lebih baik")
+	has(first, "🌙 <b>Laporan 18.00 WITA</b>\nBot: aman", "Perkiraan 18.00-19.00", "Terbagi: 1 condong naik, 1 condong turun", "ETH     21% ▰▰▱▱▱ ▼ turun\nBTC     18% ▰▰▱▱▱ ▲ naik\nTRX     10% ▰▱▱▱▱ • -",
+		"Cenderung tenang, paling tinggi <b>ETH</b> 21%", "lebih dari 0,81%", "<b>208</b> pelajaran, berikutnya", "Belum lulus", "0,495 (acak 0,5), belum lebih baik")
 	if strings.Contains(first, "Hasil ") {
 		t.Errorf("menilai perkiraan yang belum ada:\n%s", first)
 	}
@@ -86,8 +86,8 @@ func TestReport(t *testing.T) {
 	put(t, dir, "eth_idr", 100, 100.2)
 	put(t, dir, "trx_idr", 100, 99)
 	now, m.f.Lessons = now.Add(time.Hour), 847
-	has(step(), "Hasil 18.00-19.00</b>\n⚖️ Seimbang: 1 benar, 1 salah", "✅ BTC    naik  ➜ ▲ 1,50%", "❌ ETH    turun ➜ ▲ 0,20%",
-		"➖ TRX    -     ➜ ▼ 1,00%", "▰▰▰▰▰▱▱▱▱▱ 24 jam: 50% dari 2", "Perkiraan 19.00-20.00", "<b>847</b> pelajaran (+1 🆕)")
+	has(step(), "Hasil 18.00-19.00</b>\n⚖️ <b>SERI</b>, tanpa hadiah atau hukuman\n1 benar, 1 salah ➜ <b>0 poin</b>", "✅ BTC    naik  ➜ ▲ 1,50% ⚡", "❌ ETH    turun ➜ ▲ 0,20%\n",
+		"➖ TRX    -     ➜ ▼ 1,00% ⚡", "▰▰▰▰▰▱▱▱▱▱ 24 jam: 50% arah benar dari 2, <b>0 poin</b>", "diperkirakan 0 kali, terjadi 2 kali", "Perkiraan 19.00-20.00", "<b>847</b> pelajaran (+1 🆕)")
 
 	// Bot mati dua jam: perkiraan lama tetap dinilai pada jam yang dijanjikan, bukan harga sekarang.
 	put(t, dir, "btc_idr", 100, 100, 90, 200, 200)
@@ -151,7 +151,7 @@ func TestNightIsSilentThenRecapped(t *testing.T) {
 	}
 	morning := sent["07"]
 	for _, w := range []string{"Rekap semalam", "30/12 19.00 sampai 31/12 07.00 WITA", "<b>23.00</b> 🟢 BELI BTC 📦 Jumlah 1", "12 dari 24 benar",
-		"19.00-20.00   1 benar  1 salah", "06.00-07.00 ", "BTC    ▲ 12,68%", "Perkiraan 07.00-08.00", "(+1 🆕)", "a &lt; b"} {
+		"0 hadiah, 🟥 0 hukuman ➜ <b>0 poin</b>", "➖ 19.00-20.00  1 ✓  1 ✗     0", "06.00-07.00 ", "BTC    ▲ 12,68%", "Perkiraan 07.00-08.00", "(+1 🆕)", "a &lt; b"} {
 		if !strings.Contains(morning, w) {
 			t.Errorf("rekap tidak memuat %q:\n%s", w, morning)
 		}
@@ -169,7 +169,43 @@ func TestScoresExpire(t *testing.T) {
 	var b strings.Builder
 	Reporter{Zone: time.UTC}.judge(st, ten)
 	totals(&b, st, ten)
-	if s := b.String(); !strings.Contains(s, "24 jam: 100% dari 2") || !strings.Contains(s, "7 hari: 50% dari 6") || len(st.Scores) != 2 {
+	if s := b.String(); !strings.Contains(s, "24 jam: 100% arah benar dari 2, <b>+20 poin") || !strings.Contains(s, "7 hari: 50% arah benar dari 6") || len(st.Scores) != 2 {
 		t.Errorf("%s", s)
+	}
+}
+
+func TestAwardAndPunishment(t *testing.T) {
+	for want, v := range map[string][2]int{"piala": {10, 0}, "emas": {8, 2}, "perak": {6, 3}, "perunggu": {5, 4}, "SERI": {5, 5},
+		"kuning": {4, 5}, "oranye": {3, 6}, "merah": {1, 9}, "skors": {0, 10}, "Tidak dinilai": {0, 0}} {
+		got := verdict(tally{Right: v[0], Wrong: v[1]})
+		if !strings.Contains(got, want) || strings.Contains(got, "HADIAH") != (v[0] > v[1]) || strings.Contains(got, "HUKUMAN") != (v[0] < v[1]) {
+			t.Errorf("%v: %s", v, got)
+		}
+	}
+	at := func(h, right, wrong int) tally {
+		return tally{At: ten.Add(time.Duration(h) * time.Hour), Right: right, Wrong: wrong}
+	}
+	for want, scores := range map[int][]tally{
+		0:  {at(0, 9, 1), at(1, 5, 5)},
+		2:  {at(0, 1, 9), at(1, 9, 1), at(2, 6, 4)},
+		-3: {at(0, 9, 1), at(1, 1, 9), at(2, 4, 6), at(3, 0, 10)},
+		1:  {at(0, 9, 1), at(2, 9, 1)}, // ada jam yang tidak dinilai
+	} {
+		if got := streak(scores); got != want {
+			t.Errorf("rentetan %d, seharusnya %d", got, want)
+		}
+	}
+	// Tebakan acak tidak boleh menumpuk poin.
+	if p := (tally{Right: 7, Wrong: 3}).points() + (tally{Right: 3, Wrong: 7}).points(); p != 0 {
+		t.Errorf("%d poin", p)
+	}
+}
+
+func TestWaryCoinsStandOut(t *testing.T) {
+	var b strings.Builder
+	f := advisor.Forecast{Cost: 0.81, Coins: []advisor.CoinChances{chance("btc_idr", 0.05, 0.06), chance("sol_idr", 0.2, 0.15)}}
+	open := Reporter{Zone: time.UTC}.predict(&b, f, nil, map[string]float64{"btc_idr": 1, "sol_idr": 1}, ten)
+	if s := b.String(); !strings.Contains(s, "Waspada gerak besar: <b>SOL</b> 35%\n") || !strings.Contains(s, "▲ naik ⚠️") || open[0].Pair != "sol_idr" {
+		t.Error(s)
 	}
 }

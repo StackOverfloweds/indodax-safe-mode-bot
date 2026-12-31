@@ -30,6 +30,7 @@ const (
 	late    = 8 * time.Minute  // sesudah ini laporan dikirim dengan koin yang ada
 	closed  = 12 * time.Minute // perkiraan yang dibuat lebih lambat sudah melihat sebagian hasilnya
 	week    = 7 * 24 * time.Hour
+	wary    = 0.30 // di atas ini, gerak besar terjadi sekitar 4 dari 10 kali (November-Desember 2026)
 )
 
 type Model interface {
@@ -53,18 +54,25 @@ type guess struct {
 	Pair  string  `json:"pair"`
 	Price float64 `json:"price"`
 	Lean  int     `json:"lean"` // 1 naik, -1 turun, 0 tidak condong
+	Big   float64 `json:"big"`  // peluang bergerak melebihi biaya beli dan jual
 }
 
 type tally struct {
 	At    time.Time `json:"at"`
 	Right int       `json:"right"`
 	Wrong int       `json:"wrong"`
+	Big   int       `json:"big"`  // koin yang benar-benar bergerak besar
+	Said  float64   `json:"said"` // jumlah menurut perkiraan
 }
+
+// points: tebakan acak rata-rata menghasilkan nol, jadi poin yang terus naik berarti model memang bisa.
+func (t tally) points() int { return 10 * (t.Right - t.Wrong) }
 
 type state struct {
 	Last    time.Time `json:"last"` // jam terakhir yang diproses
 	Sent    time.Time `json:"sent"` // jam laporan terakhir yang dikirim
 	Open    []guess   `json:"open"` // perkiraan yang dibuat pada Last
+	Cost    float64   `json:"cost"` // persen; batas gerak besar untuk Open
 	Scores  []tally   `json:"scores"`
 	Agent   int       `json:"agent_lessons"`
 	Lessons int       `json:"forecast_lessons"`
@@ -136,11 +144,11 @@ func (r Reporter) step(ctx context.Context, st *state) (msg string, done bool) {
 	if recap {
 		r.recap(&b, st, from, hour, prices)
 	} else if last != nil {
-		result(&b, *last, lines, r.span(last.At))
+		result(&b, st, *last, lines, r.span(last.At))
 	}
 	totals(&b, st, hour)
 	open := r.predict(&b, f, err, prices, hour)
-	st.Last, st.Open = hour, open
+	st.Last, st.Open, st.Cost = hour, open, f.Cost
 	if r.Hours.Quiet(now) {
 		return "", true // perkembangan belajar dihitung sejak laporan yang terakhir dikirim
 	}
@@ -213,7 +221,15 @@ func (r Reporter) judge(st *state, hour time.Time) (*tally, []string) {
 			mark = "❌"
 			t.Wrong++
 		}
-		lines = append(lines, fmt.Sprintf("%s %-6s %-5s ➜ %s", mark, coin(g.Pair), word(g.Lean), change(move)))
+		line := fmt.Sprintf("%s %-6s %-5s ➜ %s", mark, coin(g.Pair), word(g.Lean), change(move))
+		if st.Cost > 0 && g.Big > 0 { // catatan versi lama tidak punya peluangnya
+			t.Said += g.Big
+			if math.Abs(move) > st.Cost {
+				t.Big++
+				line += " ⚡"
+			}
+		}
+		lines = append(lines, line)
 	}
 	if len(lines) > 0 {
 		st.Scores = append(st.Scores, t)
@@ -221,25 +237,67 @@ func (r Reporter) judge(st *state, hour time.Time) (*tally, []string) {
 	return &t, lines
 }
 
-func result(b *strings.Builder, t tally, lines []string, span string) {
+func result(b *strings.Builder, st *state, t tally, lines []string, span string) {
 	fmt.Fprintf(b, "\n🎯 <b>Hasil %s</b>\n", span)
 	if len(lines) == 0 {
 		b.WriteString("Belum bisa dinilai, harganya tidak lengkap.\n")
 		return
 	}
-	if all := t.Right + t.Wrong; all > 0 {
-		mood := "⚖️ Seimbang"
-		switch share := float64(t.Right) / float64(all); {
-		case t.Wrong == 0:
-			mood = "🏆 Semua benar"
-		case share >= 0.65:
-			mood = "🔥 Banyak yang benar"
-		case share <= 0.35:
-			mood = "🥶 Banyak yang meleset"
-		}
-		fmt.Fprintf(b, "%s: %d benar, %d salah\n", mood, t.Right, t.Wrong)
+	fmt.Fprintf(b, "%s\n%d benar, %d salah ➜ <b>%s poin</b>\n", verdict(t), t.Right, t.Wrong, signed(t.points()))
+	if n := streak(st.Scores); n > 1 {
+		fmt.Fprintf(b, "🔥 %d jam berturut-turut dapat hadiah\n", n)
+	} else if n < -1 {
+		fmt.Fprintf(b, "🧊 %d jam berturut-turut kena hukuman\n", -n)
 	}
 	fmt.Fprintf(b, "<pre>  Koin   Dikira  Hasilnya\n%s</pre>\n", strings.Join(lines, "\n"))
+}
+
+// verdict memberi hadiah bila lebih banyak koin yang benar, dan hukuman bila lebih banyak yang salah.
+func verdict(t tally) string {
+	switch d := t.Right - t.Wrong; {
+	case t.Right+t.Wrong == 0:
+		return "➖ <b>Tidak dinilai</b>, harga tidak bergerak"
+	case d == 0:
+		return "⚖️ <b>SERI</b>, tanpa hadiah atau hukuman"
+	case d > 0 && t.Wrong == 0:
+		return "🏆 <b>HADIAH: piala!</b> Semua arah benar"
+	case d >= 6:
+		return "🥇 <b>HADIAH: medali emas</b>"
+	case d >= 3:
+		return "🥈 <b>HADIAH: medali perak</b>"
+	case d > 0:
+		return "🥉 <b>HADIAH: medali perunggu</b>"
+	case t.Right == 0:
+		return "⛓ <b>HUKUMAN: skors!</b> Semua arah salah"
+	case d <= -6:
+		return "🟥 <b>HUKUMAN: kartu merah</b>"
+	case d <= -3:
+		return "🟧 <b>HUKUMAN: kartu oranye</b>"
+	}
+	return "🟨 <b>HUKUMAN: kartu kuning</b>"
+}
+
+// streak menghitung jam terakhir yang berturut-turut mendapat hadiah (positif) atau hukuman (negatif).
+func streak(scores []tally) (n int) {
+	for i := len(scores) - 1; i >= 0; i-- {
+		p := scores[i].points()
+		if p == 0 || (n > 0) != (p > 0) && n != 0 || i < len(scores)-1 && scores[i+1].At.Sub(scores[i].At) != time.Hour {
+			return n
+		}
+		if p > 0 {
+			n++
+		} else {
+			n--
+		}
+	}
+	return n
+}
+
+func signed(n int) string {
+	if n > 0 {
+		return fmt.Sprintf("+%d", n)
+	}
+	return fmt.Sprint(n)
 }
 
 // recap merangkum semua yang terjadi sejak laporan terakhir yang dikirim.
@@ -254,12 +312,21 @@ func (r Reporter) recap(b *strings.Builder, st *state, from, hour time.Time, pri
 	} else {
 		b.WriteString(notify.List(events, r.Zone))
 	}
-	right, all, rows := 0, 0, []string{}
+	right, all, points, awards, fines, rows := 0, 0, 0, 0, 0, []string{}
 	for _, t := range st.Scores {
 		if n := t.Right + t.Wrong; !t.At.Before(from) && n > 0 {
 			right += t.Right
 			all += n
-			rows = append(rows, fmt.Sprintf("%s  %2d benar %2d salah", r.span(t.At), t.Right, t.Wrong))
+			p, mark := t.points(), "➖"
+			points += p
+			if p > 0 {
+				awards++
+				mark = "🏅"
+			} else if p < 0 {
+				fines++
+				mark = "🟥"
+			}
+			rows = append(rows, fmt.Sprintf("%s %s %2d ✓ %2d ✗ %5s", mark, r.span(t.At), t.Right, t.Wrong, signed(p)))
 		}
 	}
 	b.WriteString("\n🎯 <b>Perkiraan semalam</b>\n")
@@ -269,7 +336,8 @@ func (r Reporter) recap(b *strings.Builder, st *state, from, hour time.Time, pri
 		if extra := len(rows) - 14; extra > 0 {
 			rows = rows[extra:]
 		}
-		fmt.Fprintf(b, "%s %d dari %d benar\n<pre>%s</pre>\n", bar(right, all), right, all, strings.Join(rows, "\n"))
+		fmt.Fprintf(b, "%s %d dari %d benar\n🏅 %d hadiah, 🟥 %d hukuman ➜ <b>%s poin</b>\n<pre>%s</pre>\n",
+			bar(right, all), right, all, awards, fines, signed(points), strings.Join(rows, "\n"))
 	}
 	type mover struct {
 		pair string
@@ -298,23 +366,31 @@ func (r Reporter) recap(b *strings.Builder, st *state, from, hour time.Time, pri
 
 func totals(b *strings.Builder, st *state, hour time.Time) {
 	var lines string
+	var sum tally
 	for _, w := range []struct {
 		name string
 		span time.Duration
 	}{{"24 jam", 24 * time.Hour}, {"7 hari", week}} {
-		right, all := 0, 0
+		sum = tally{}
 		for _, t := range st.Scores {
 			if hour.Sub(t.At) <= w.span {
-				right += t.Right
-				all += t.Right + t.Wrong
+				sum.Right += t.Right
+				sum.Wrong += t.Wrong
+				sum.Big += t.Big
+				sum.Said += t.Said
 			}
 		}
-		if all > 0 {
-			lines += fmt.Sprintf("%s %s: %.0f%% dari %d\n", bar(right, all), w.name, 100*float64(right)/float64(all), all)
+		if all := sum.Right + sum.Wrong; all > 0 {
+			lines += fmt.Sprintf("%s %s: %.0f%% arah benar dari %d, <b>%s poin</b>\n", bar(sum.Right, all), w.name,
+				100*float64(sum.Right)/float64(all), all, signed(sum.points()))
 		}
 	}
-	if lines != "" {
-		b.WriteString("\n📏 <b>Ketepatan arah</b> <i>(tebakan acak 50%)</i>\n" + lines)
+	if lines == "" {
+		return
+	}
+	b.WriteString("\n📏 <b>Rapor</b> <i>(tebakan acak: 50%, 0 poin)</i>\n" + lines)
+	if sum.Said > 0 {
+		fmt.Fprintf(b, "⚡ Gerak besar 7 hari: diperkirakan %.0f kali, terjadi %d kali\n", sum.Said, sum.Big)
 	}
 }
 
@@ -330,8 +406,7 @@ func (r Reporter) predict(b *strings.Builder, f advisor.Forecast, err error, pri
 		return nil
 	}
 	var open []guess
-	var rows []string
-	up, down, wild, wildest := 0, 0, 0.0, ""
+	up, down := 0, 0
 	for _, c := range f.Coins {
 		price, ok := prices[c.Pair]
 		if !ok {
@@ -341,7 +416,7 @@ func (r Reporter) predict(b *strings.Builder, f advisor.Forecast, err error, pri
 			if o.Horizon != horizon {
 				continue
 			}
-			g := guess{Pair: c.Pair, Price: price}
+			g := guess{Pair: c.Pair, Price: price, Big: o.Gain + o.Loss}
 			switch {
 			case o.Gain > o.Loss:
 				g.Lean = 1
@@ -350,11 +425,7 @@ func (r Reporter) predict(b *strings.Builder, f advisor.Forecast, err error, pri
 				g.Lean = -1
 				down++
 			}
-			if big := o.Gain + o.Loss; big > wild {
-				wild, wildest = big, coin(c.Pair)
-			}
 			open = append(open, g)
-			rows = append(rows, fmt.Sprintf("%-6s %-6s %3.0f%% %3.0f%% %3.0f%%", coin(c.Pair), word(g.Lean), o.Gain*100, o.Flat*100, o.Loss*100))
 		}
 	}
 	if len(open) == 0 {
@@ -368,13 +439,34 @@ func (r Reporter) predict(b *strings.Builder, f advisor.Forecast, err error, pri
 	case down:
 		mood = "📉 Semua condong turun"
 	}
-	fmt.Fprintf(b, "%s\n", mood)
-	if wildest != "" {
-		fmt.Fprintf(b, "⚡ Paling mungkin bergerak besar: <b>%s</b> (%.0f%%)\n", wildest, wild*100)
+	slices.SortStableFunc(open, func(x, y guess) int { return cmp.Compare(y.Big, x.Big) })
+	var alert, rows []string
+	for _, g := range open {
+		mark := ""
+		if g.Big >= wary {
+			mark = " ⚠️"
+			alert = append(alert, fmt.Sprintf("<b>%s</b> %.0f%%", coin(g.Pair), g.Big*100))
+		}
+		rows = append(rows, fmt.Sprintf("%-6s %3.0f%% %s %s%s", coin(g.Pair), g.Big*100, bar(int(g.Big*100+0.5), 100)[:5*len("▰")], arrow(g.Lean), mark))
 	}
-	fmt.Fprintf(b, "<pre>Koin   Arah   Naik Datar Turun\n%s</pre>\n<i>Datar = bergerak kurang dari %s%% (biaya beli dan jual)</i>\n",
-		strings.Join(rows, "\n"), comma(f.Cost, 2))
+	if len(alert) > 0 {
+		fmt.Fprintf(b, "⚠️ Waspada gerak besar: %s\n", strings.Join(alert, ", "))
+	} else {
+		fmt.Fprintf(b, "😌 Cenderung tenang, paling tinggi <b>%s</b> %.0f%%\n", coin(open[0].Pair), open[0].Big*100)
+	}
+	fmt.Fprintf(b, "%s\n<pre>Koin   Gerak besar Arah\n%s</pre>\n<i>Gerak besar = naik atau turun lebih dari %s%% dalam 1 jam. Arah belum terbukti, bukan sinyal beli atau jual.</i>\n",
+		mood, strings.Join(rows, "\n"), comma(f.Cost, 2))
 	return open
+}
+
+func arrow(lean int) string {
+	switch {
+	case lean > 0:
+		return "▲ naik"
+	case lean < 0:
+		return "▼ turun"
+	}
+	return "• -"
 }
 
 func learning(b *strings.Builder, st *state, f advisor.Forecast, err error, a advisor.AgentStatus, agentErr error, zone *time.Location) {

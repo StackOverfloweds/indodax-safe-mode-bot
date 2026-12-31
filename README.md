@@ -166,8 +166,10 @@ Telegram yang tidak menjawab tidak menghambat trading. Di server, `safe-mode-pan
 menit dari luar prosesnya dan memberi tahu bila bot mati atau macet, atau server baru menyala lagi.
 
 **Laporan per jam** (tanpa bunyi, `HOURLY_REPORT=false` untuk mematikan) berisi perkembangan belajar, perkiraan satu jam
-ke depan, dan benar atau salahnya perkiraan sebelumnya. Yang dinilai adalah arah naik atau turun. Perkiraan ini tidak
-memicu beli atau jual, dan sampai Desember 2026 arahnya belum lebih baik dari tebakan acak (skor 0,495; acak 0,5).
+ke depan, dan hasil perkiraan sebelumnya. Tiap jam model mendapat hadiah bila arah lebih banyak koin yang benar, atau
+hukuman bila lebih banyak yang salah: 10 poin per koin selisihnya, jadi tebakan acak rata-rata 0 poin. Poin ini hanya
+rapor di pesan; pelatihan model memakai penilaiannya sendiri. Perkiraan ini tidak memicu beli atau jual. Sampai Desember
+2026 arahnya belum lebih baik dari tebakan acak, sedangkan peluang gerak besarnya cukup sesuai kenyataan.
 
 **Jam pengiriman** diatur `NOTIFY_HOURS` (bawaan 7-22). Di luar jam itu hanya pesan bahaya yang dikirim: bot mati atau
 macet (dan saat pulih), serta masalah pada mode uang sungguhan ketika bot memegang koin atau batas rugi harian tercapai.

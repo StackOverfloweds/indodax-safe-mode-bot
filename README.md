@@ -129,6 +129,7 @@ make restart
 - Stop loss, ukuran posisi, jumlah koin, dan batas rugi harian selalu ditentukan bot, bukan agen.
 - Pada 2025-2026 agen menghasilkan +7,7% dibanding +2,0% dari strategi tren, tetapi penurunan
   terdalamnya 14,8% dibanding 6,9%. Belum terbukti lebih baik.
+- Enam penguatan agen sudah diuji dan tidak ada yang lolos: [hasil percobaan](docs/EXPERIMENTAL_RESULTS.md).
 
 ### Bila server mati
 

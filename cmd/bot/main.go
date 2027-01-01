@@ -269,6 +269,10 @@ func run() error {
 	if cfg.DLURL == "" || cfg.Timeframe != 240 {
 		sh.rl = "off"
 	}
+	sh.consent = cfg.RLConsent && sh.rl == "decide"
+	if sh.consent && cfg.ScanMode == "trade" {
+		cfg.ScanMode = "watch" // agen belum mempelajari koin di luar daftar utama
+	}
 	sh.scanner = scan.New(scan.Config{Mode: cfg.ScanMode, Dir: cfg.DataDir, Timeframe: cfg.Timeframe, StopATR: cfg.StopATR,
 		MinVolume: cfg.ScanVolume, Core: cfg.Pairs}, market)
 	var model outlook.Forecaster
@@ -335,6 +339,7 @@ type shared struct {
 	engine  atomic.Pointer[engine.Engine]
 	agent   *advisor.Agent
 	rl      string
+	consent bool // pembelian wajib disetujui agen
 	scanner *scan.Scanner
 	ranker  *outlook.Ranker
 }
@@ -388,13 +393,13 @@ func (s *shared) session(parent context.Context, m string) (left int, began bool
 		log.Printf("prediksi deep learning dari %s, mengatur ukuran posisi: %t", cfg.DLURL, cfg.DLSizing)
 	}
 	if s.rl != "off" {
-		ecfg.Agent, ecfg.AgentDecides = s.agent, s.rl == "decide"
+		ecfg.Agent, ecfg.AgentDecides, ecfg.AgentConsent = s.agent, s.rl == "decide", s.consent
 		if cfg.ScanMode == "off" {
 			log.Print("PERHATIAN: SCAN_COINS=off, agen tidak mendapat candle baru untuk belajar")
 		}
 	}
-	report := advisor.NewMonitor(s.rl, cfg.DryRun, s.agent)
-	log.Printf("agen reinforcement learning: %s", s.rl)
+	report := advisor.NewMonitor(s.rl, cfg.DryRun, s.consent, s.agent)
+	log.Printf("agen reinforcement learning: %s, pembelian wajib disetujui agen: %t", s.rl, s.consent)
 	eng, err := engine.New(ecfg, ex, db, state)
 	if err != nil {
 		return 0, false, err

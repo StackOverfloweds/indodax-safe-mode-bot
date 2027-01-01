@@ -25,7 +25,7 @@ import (
 
 var noScan = scan.New(scan.Config{Mode: "off"}, nil).Result
 var noRank = outlook.New(nil, nil, "", nil, nil).Board
-var noAgent = advisor.NewMonitor("off", true, nil).Status
+var noAgent = advisor.NewMonitor("off", true, false, nil).Status
 
 const token = "token-uji-yang-cukup-panjang"
 

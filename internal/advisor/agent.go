@@ -62,6 +62,7 @@ type AgentPoint struct {
 type AgentStatus struct {
 	Mode         string       `json:"mode"`     // decide, watch, off
 	Deciding     bool         `json:"deciding"` // keputusannya sedang dijalankan bot
+	Consent      bool         `json:"consent"`  // setiap pembelian butuh persetujuannya
 	Approved     bool         `json:"approved"`
 	Lessons      int          `json:"lessons"`
 	LearnedUntil time.Time    `json:"learned_until"`

@@ -81,7 +81,7 @@ luar daftar utama hanya boleh dibeli bila **semua** syarat ini terpenuhi:
 - riwayat harga minimal 200 hari dan pasarnya tidak dihentikan bursa.
 
 Saringan ini penting: tanpanya strategi yang sama rugi besar, lihat [docs/strategi.md](docs/strategi.md#semua-koin).
-`SCAN_COINS=watch` membuat bot hanya menampilkan, `off` mematikannya. Pemindaian pertama butuh belasan menit.
+`SCAN_COINS=watch` membuat bot hanya menampilkan (selalu begitu selama `RL_CONSENT=true` dan agen berjalan), `off` mematikannya. Pemindaian pertama butuh belasan menit.
 
 ### Pengaman
 
@@ -127,7 +127,11 @@ make restart
 ```
 
 - **Simulasi:** keputusan agen langsung dijalankan (`RL_MODE=decide`).
-- **Live:** hanya bila agen lulus syarat. Saat ini belum, jadi bot tetap memakai strategi tren.
+- **Live:** agen baru memutuskan sendiri bila lulus syarat. Saat ini belum, jadi sinyal beli dan jual datang dari
+  strategi tren, tetapi **setiap pembelian wajib disetujui agen** (`RL_CONSENT=true`). Agen yang tidak menjawab
+  dianggap menolak, dan koin di luar daftar utama hanya dipantau. Stop loss dan penjualan tidak menunggu agen.
+- Pada 2023-2026 syarat persetujuan ini menghasilkan +60,7% dibanding +74,5% tanpa persetujuan; pada dua tahun terakhir
+  +1,7% dibanding +2,0%. Dipilih agar tidak ada pembelian yang belum dinilai agen, bukan karena hasilnya lebih baik.
 - Stop loss, ukuran posisi, jumlah koin, dan batas rugi harian selalu ditentukan bot, bukan agen.
 - Pada 2025-2026 agen menghasilkan +7,7% dibanding +2,0% dari strategi tren, tetapi penurunan
   terdalamnya 14,8% dibanding 6,9%. Belum terbukti lebih baik.

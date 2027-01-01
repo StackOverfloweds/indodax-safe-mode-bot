@@ -513,7 +513,7 @@ components:
         effect: { type: number, description: "Dalam persen; positif mendorong memegang koin" }
     Agent:
       type: object
-      required: [mode, deciding, consent, approved, lessons, learned_until, next_lesson, error, years, recent, curve]
+      required: [mode, deciding, approved, lessons, learned_until, next_lesson, error, years, recent, curve]
       properties:
         mode: { type: string, enum: [decide, watch, "off"] }
         deciding: { type: boolean, description: Keputusan agen sedang dijalankan bot }

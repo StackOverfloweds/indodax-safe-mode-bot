@@ -10,12 +10,19 @@ Data mulai 2025 tidak dimuat: sudah terpakai saat memilih agen, jadi bukan lagi 
 
   python lab.py run stop 0 hasil/    # satu ide, satu bilangan acak
   python lab.py report hasil/
+
+Uji berjalan: kode dan pengaturan yang sama persis, dinilai hanya pada candle mulai 2027 yang belum ada saat
+semua ini ditulis. Jalankan kapan saja setelah make data:
+
+  python lab.py maju e0 0 maju/
+  python lab.py report maju/
 """
 
 import copy
 import json
 import os
 import sys
+import time
 
 import numpy as np
 
@@ -30,6 +37,7 @@ POLICY = ("yakin", "jera")  # mengubah cara memakai hasil belajar e0
 # Sumber di world.SOURCES, dan "ramal" (perkiraan peluang), menambah apa yang dilihat agen.
 SINCE, UNTIL = "2021-01-01", "2025-01-01"
 PERIODS = {"2021-2022": ("2021-01-01", "2023-01-01"), "2023-2024": ("2023-01-01", "2025-01-01")}
+FORWARD = "2027-01-01"
 STOP_LOOK = 1080  # candle; stop yang baru kena setelah 180 hari diabaikan
 
 
@@ -180,19 +188,21 @@ def foresee(m, seed):
     m.x = np.concatenate([m.x, np.clip(np.nan_to_num(x), -4, 4)], -1).astype(np.float32)
 
 
-def walk(on, seed, m, first):
-    """Jalur yang sama dengan agen di server: putuskan, catat, baru belajar."""
+def walk(on, seed, m, first, tail=False):
+    """Jalur yang sama dengan agen di server: putuskan, catat, baru belajar. tail: putuskan juga untuk minggu
+    terakhir yang belum lengkap, tanpa mempelajarinya."""
     a = Agent(on, m.x.shape[-1], seed=seed * 101)
     a.prepare(m)
     t = int((first - m.time[0]) // A.STEP)
     A.pretrain(a, m, t)
     edge, votes = (np.full(m.ok.shape, np.nan, np.float32) for _ in range(2))
     buy, _ = a.costs(np.nan_to_num(m.atr, nan=1))
-    while t + A.LEARN_EVERY <= len(m.time):
+    while t + A.LEARN_EVERY <= len(m.time) or (tail and t < len(m.time)):
         b = t + A.LEARN_EVERY
         e = a.edge(m.x[t:b])
         edge[t:b], votes[t:b] = e.mean(0), (e > buy[t:b]).mean(0)
-        a.learn(m, b, A.LEARN_STEPS)
+        if b <= len(m.time):
+            a.learn(m, b, A.LEARN_STEPS)
         t = b
     return edge, votes
 
@@ -253,15 +263,17 @@ class Wary:
         return self.want
 
 
-def wallet(m, lo, hi, want, capital, least=50000.0, cap=None):
+def wallet(m, lo, hi, want, capital, least=50000.0, cap=None, streak=0, deep=0.0, pause=42):
     """Satu dompet seperti bot: jumlah koin menurut saldo, nilai beli minimal, batas rugi harian 5%.
 
     cap: rugi terbesar per pembelian sebagai bagian saldo; None = aturan bot sekarang.
+    streak, deep, pause: MAX_LOSS_STREAK, MAX_DRAWDOWN_PERCENT / 100, dan LOSS_PAUSE_HOURS dalam candle.
     Urutan beli menurut daftar koin; bot memakai peringkat peluang, yang hasilnya setara (README)."""
     k = len(m.pairs)
     cash, qty, stop, paid = capital, np.zeros(k), np.zeros(k), np.zeros(k)
     mark, curve, trades, cost = np.zeros(k), [], [], 0.0
     day, lost, base = None, 0.0, capital
+    losses, total, peak, rest = 0, 0.0, 0.0, -1
     for t in range(lo, hi - 1):
         o, _, low, close = m.px[t + 1].T
         live = np.isfinite(o)
@@ -271,13 +283,18 @@ def wallet(m, lo, hi, want, capital, least=50000.0, cap=None):
         w = want(t, qty > 0)
 
         def sell(j, price):
-            nonlocal cash, cost, lost
+            nonlocal cash, cost, lost, losses, total, peak, rest
             got = qty[j] * price * (1 - A.SELL_COST)
             cost += qty[j] * price * A.SELL_COST
             cash += got
             trades.append(got / paid[j] - 1)
-            lost += max(0.0, paid[j] - got)
+            lost += paid[j] - got
             qty[j] = 0
+            if t >= rest:
+                total += got - paid[j]
+                peak, losses = max(peak, total), losses + 1 if got < paid[j] else 0
+                if (streak and losses >= streak) or (deep and peak - total >= deep * base):
+                    losses, total, peak, rest = 0, 0.0, 0.0, t + pause
 
         sold = live & (qty > 0) & (~w | (o <= stop))
         for j in np.nonzero(sold)[0]:
@@ -285,7 +302,7 @@ def wallet(m, lo, hi, want, capital, least=50000.0, cap=None):
         for j in np.nonzero(live & (qty == 0) & ~sold & w & (m.atr[t] > 0))[0]:
             worth = cash + qty @ np.where(live, o, mark)
             slots = min(10, int(worth / least))
-            if slots == 0 or (qty > 0).sum() >= slots or lost >= 0.05 * base:
+            if slots == 0 or t < rest or (qty > 0).sum() >= slots or lost >= 0.05 * base:
                 break
             if o[j] > m.px[t, j, 3] * (1 + 0.5 * m.atr[t, j]):
                 continue  # harga sudah lari dari candle sinyal
@@ -322,13 +339,13 @@ def metrics(curve, trades, cost):
             "biaya": round(cost * 100, 1), "pemulihan": round(s["hasil"] / max(s["drawdown"], 0.01), 2)}
 
 
-def score(m, make):
+def score(m, make, since=SINCE, until=UNTIL, periods=None):
     """make() membuat kebijakan baru, karena memori kegagalan harus mulai kosong di setiap simulasi."""
     at = lambda s: min(int((when(s) - m.time[0]) // A.STEP), len(m.time))
-    lo, out = at(SINCE), {}
-    curve, _ = A.simulate(m, lo, at(UNTIL), make())
+    lo, out = at(since), {}
+    curve, _ = A.simulate(m, lo, at(until), make())
     curve = np.concatenate([[1.0], curve])
-    for name, (a, b) in PERIODS.items():
+    for name, (a, b) in (periods or PERIODS).items():
         c = curve[at(a) - lo:at(b) - lo]
         out[name] = A.stats(c[1:] / c[0])
         for label, capital, cap in (("100rb", 101252.0, None), ("100rb rugi maks 5%", 101252.0, 0.05), ("1jt", 1e6, None)):
@@ -336,29 +353,36 @@ def score(m, make):
     return out
 
 
-def market(data):
-    coins = {p: c[c[:, 0] < when(UNTIL)] for p, c in A.load(data, PAIRS).items()}
+def market(data, until=UNTIL):
+    coins = {p: c[c[:, 0] < when(until)] for p, c in A.load(data, PAIRS).items()}
     if len(coins) < len(PAIRS):
         raise SystemExit("candle belum lengkap; jalankan dulu: make data")
     return A.Market(coins)
 
 
-def run(idea, seed, folder, data="../data"):
+def run(idea, seed, folder, data="../data", forward=False):
     """Kebijakan memakai hasil belajar e0, jadi dinilai sekalian tanpa melatih ulang."""
-    m = market(data)
+    since, until, periods = SINCE, UNTIL, PERIODS
+    if forward:  # belajar awal seperti agen di server; 2023-2026 hanya dilewati, tidak dinilai
+        now = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
+        since, until, periods = "2023-01-01", now, {"mulai 2027": (FORWARD, now)}
+    m = market(data, until)
+    if forward and m.time[-1] < when(FORWARD) + 14 * 86400:
+        raise SystemExit("data 2027 belum sampai dua minggu; jalankan make data nanti")
     on = [] if idea == "e0" else idea.split("+")
-    if set(on) - {*LEARNING, *world.SOURCES, "ramal"}:
+    if set(on) - {*LEARNING, *world.SOURCES, *world.FAKES, "ramal"}:
         raise SystemExit(f"ide tidak dikenal: {idea}")
     if "ramal" in on:
         foresee(m, seed)
-    world.add(m, data, [n for n in on if n in world.SOURCES])
-    edge, votes = walk(on, seed, m, when(SINCE))
-    out = {idea: score(m, lambda: A.edge_policy(m, edge))}
+    world.add(m, data, [n for n in on if n in world.SOURCES + world.FAKES])
+    edge, votes = walk(on, seed, m, when(since), tail=forward)
+    judged = lambda make: score(m, make, since, until, periods)
+    out = {idea: judged(lambda: A.edge_policy(m, edge))}
     if idea == "e0":
-        out["yakin"] = score(m, lambda: sure(m, edge, votes))
-        out["jera"] = score(m, lambda: Wary(m, edge))
+        out["yakin"] = judged(lambda: sure(m, edge, votes))
+        out["jera"] = judged(lambda: Wary(m, edge))
         if seed == 0:
-            out["tren"] = score(m, lambda: A.trend_policy(m))
+            out["tren"] = judged(lambda: A.trend_policy(m))
     os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, f"{idea}-{seed}.json"), "w") as f:
         json.dump(out, f)
@@ -374,6 +398,25 @@ def judge(mine, base):
     return ok, win
 
 
+def confirm(folder):
+    """Ujian kedua untuk ide yang lolos, ditetapkan sebelum dijalankan karena 14 ide sudah dicoba dan satu bisa lolos
+    karena kebetulan: harus lolos lagi syarat yang sama pada 6 bilangan acak baru (6-11), dan di rata-rata kedua
+    periode Sharpe-nya di atas ketiga VIX palsu (bilangan acak 0-3)."""
+    def rows(idea, seeds):
+        out = []
+        for s in seeds:
+            with open(os.path.join(folder, f"{idea}-{s}.json")) as f:
+                out.append(json.load(f)[idea])
+        return out
+
+    avg = lambda idea, seeds: [round(float(np.mean([r[p]["sharpe"] for r in rows(idea, seeds)])), 2) for p in PERIODS]
+    ok, win = judge(rows("vix", range(6, 12)), rows("e0", range(6, 12)))
+    print("bilangan acak baru: e0", avg("e0", range(6, 12)), "vix", avg("vix", range(6, 12)), f"menang {win}/6", "LOLOS" if ok else "tidak lolos")
+    real = avg("vix", range(4))
+    fakes = {f: avg(f, range(4)) for f in world.FAKES}
+    print("vix asli", real, "palsu", fakes, "LOLOS" if all(sum(real) > sum(v) for v in fakes.values()) else "tidak lolos")
+
+
 def report(folder):
     rows = {}
     for f in sorted(os.listdir(folder)):
@@ -383,10 +426,12 @@ def report(folder):
                     rows.setdefault(idea, {})[int(f[:-5].rsplit("-", 1)[1])] = r
     base = rows["e0"]
     for p in next(iter(base.values())):
-        keys = list(base[0][p])
+        keys = list(base[min(base)][p])
         print(f"\n{p}\n{'':14}" + "".join(f"{k:>14}" for k in keys))
         for idea, r in rows.items():
             print(f"{idea:14}" + "".join(f"{np.mean([x[p][k] for x in r.values()]):14.2f}" for k in keys))
+    if set(PERIODS) - set(base[min(base)]):
+        return  # uji berjalan dibaca apa adanya; syaratnya berlaku untuk dua periode lama
     print()
     for idea, r in rows.items():
         if idea not in ("e0", "tren"):
@@ -396,7 +441,9 @@ def report(folder):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "run":
-        run(sys.argv[2], int(sys.argv[3]), sys.argv[4])
+    if sys.argv[1] in ("run", "maju"):
+        run(sys.argv[2], int(sys.argv[3]), sys.argv[4], forward=sys.argv[1] == "maju")
+    elif sys.argv[1] == "confirm":
+        confirm(sys.argv[2])
     else:
         report(sys.argv[2])

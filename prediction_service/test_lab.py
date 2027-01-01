@@ -174,11 +174,37 @@ class Wallet(unittest.TestCase):
         self.assertEqual(first, nxt)
         self.assertGreater(nxt, t0 + 1)
 
+    def test_losing_streak_rests_then_resumes(self):
+        m = A.Market(self.flat(1))
+        bought = []
+        def want(t, h):  # beli, jual rugi biaya, beli lagi
+            if h[0]:
+                bought.append(t)
+            return ~h
+        L.wallet(m, 1300, 1390, want, 1e6, streak=2, pause=30)
+        # Rugi ketiga baru terjadi setelah jeda 30 candle sejak penjualan kedua.
+        gap = np.diff(bought)
+        self.assertEqual(gap[0], 2)
+        self.assertEqual(max(gap), 31)
+        self.assertLess(bought[-1] - bought[2], 89)
+        free = []
+        L.wallet(m, 1300, 1390, lambda t, h: (free.append(t) if h[0] else None, ~h)[1], 1e6)
+        self.assertEqual(set(np.diff(free)), {2})
+
     def test_metrics(self):
         r = L.metrics(np.linspace(1, 1.2, 60), np.array([0.2, -0.1, 0.1]), 0.01)
         self.assertEqual(r["profit_factor"], 3.0)
         self.assertEqual(r["menang"], 66.7)
         self.assertEqual(r["drawdown"], 0)
+
+
+class Forward(unittest.TestCase):
+    def test_last_days_are_decided_but_not_learned(self):
+        m = market(4300)
+        first = m.time[4200]
+        a, b = (L.walk((), 0, m, first, tail=t)[0] for t in (False, True))
+        np.testing.assert_array_equal(a[4200:4284], b[4200:4284])
+        self.assertTrue(np.isnan(a[4284:]).all() and np.isfinite(b[4284:]).all())
 
 
 class Judging(unittest.TestCase):

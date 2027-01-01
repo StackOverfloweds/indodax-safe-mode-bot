@@ -124,7 +124,10 @@ def shared(m, data, name):
             if np.isfinite(gap[j]) and np.isfinite(w).sum() > 150:
                 out[j] = (gap[j] - np.nanmean(w)) / 0.01
         return out[:, None]
+    fake = int(name[5:]) if name in FAKES else 0
+    name = "vix" if fake else name
     t, v = series(data, name)
+    v = np.roll(v, 400 * fake)
     if name == "takut":
         cols, delay = [(v - 50) / 25, np.concatenate([np.zeros(7), v[7:] - v[:-7]]) / 20], DAY
     elif name == "funding":  # tiap 8 jam; 0,01% dianggap biasa
@@ -147,6 +150,8 @@ def neighbours(m):
     return np.concatenate([np.repeat(same[:, None], len(m.pairs), 1), own], -1)
 
 
+# VIX yang tanggalnya digeser sekitar 1,6 tahun per angka: bentuknya sama, informasinya tidak ada.
+FAKES = ("palsu1", "palsu2", "palsu3")
 SOURCES = ("tetangga", "nasdaq", "vix", "euro", "takut", "funding", "premi")
 
 

@@ -55,6 +55,14 @@ class World(unittest.TestCase):
                 self.assertFalse(np.array_equal(x, y), name)
                 self.assertGreater(np.abs(x[2000:]).max(), 0.01, name)
 
+    def test_fake_is_the_same_series_at_the_wrong_time(self):
+        with tempfile.TemporaryDirectory() as a:
+            m = market()
+            folder(a)
+            real, fake = W.shared(m, a, "vix"), W.shared(m, a, "palsu1")
+        self.assertEqual(real.shape, fake.shape)
+        self.assertFalse(np.array_equal(real, fake))
+
     def test_neighbours_only_look_back(self):
         x, y = (W.neighbours(market(c)) for c in (None, 3000))
         np.testing.assert_array_equal(x[:3000], y[:3000])

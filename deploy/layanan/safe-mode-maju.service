@@ -1,0 +1,14 @@
+[Unit]
+Description=Uji berjalan kandidat agen safe-mode
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/safe-mode/prediction_service
+Environment=OPENBLAS_NUM_THREADS=1
+ExecStart=%h/safe-mode/prediction_service/.venv/bin/python maju.py %h/safe-mode/data
+Nice=19
+IOSchedulingClass=idle
+MemoryMax=500M
+# Bila memori habis, ini yang dihentikan lebih dulu, bukan bot.
+OOMScoreAdjust=900
+TimeoutStartSec=12h

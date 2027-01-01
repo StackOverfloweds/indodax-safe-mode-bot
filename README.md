@@ -179,6 +179,9 @@ Cointelegraph, Decrypt, Federal Reserve, dan SEC. Judul dikelompokkan dan diberi
 kebaruan, dan kaitannya dengan koin utama. Berita **tidak memengaruhi beli atau jual**; arsipnya di `data/berita` dipakai
 untuk mengukur dampaknya setelah datanya cukup (`python berita.py dampak`).
 
+**Uji berjalan** tiap Jumat membandingkan kandidat penguatan agen pada data mulai 2027. Ujinya dikerjakan `safe-mode-maju.timer`
+di server dan tidak memengaruhi beli atau jual; lihat [hasil percobaan](docs/EXPERIMENTAL_RESULTS.md#uji-berjalan-2027).
+
 **Jam pengiriman** diatur `NOTIFY_HOURS` (bawaan 7-22). Di luar jam itu hanya pesan bahaya yang dikirim: bot mati atau
 macet (dan saat pulih), serta masalah pada mode uang sungguhan ketika bot memegang koin atau batas rugi harian tercapai.
 Kejadian lain dan hasil perkiraannya dirangkum di laporan pertama pagi.
@@ -229,6 +232,7 @@ layanan agen berjalan sebagai layanan systemd pengguna: `safe-mode-bot` dan `saf
 | `internal/engine` | Siklus trading |
 | `internal/store` | State dan riwayat trade di `data/` |
 | `internal/api` | REST API untuk dashboard |
+| `internal/forward` | Pesan hasil uji berjalan mingguan |
 | `internal/hourly` | Laporan per jam: belajar, perkiraan, dan hasilnya |
 | `internal/notify` | Notifikasi Telegram |
 | `internal/watch` | Pemantau yang berjalan di luar proses bot |

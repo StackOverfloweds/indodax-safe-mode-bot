@@ -89,6 +89,8 @@ Saringan ini penting: tanpanya strategi yang sama rugi besar, lihat [docs/strate
 - Setiap order punya ID unik yang disimpan sebelum dikirim, sehingga tidak terkirim dua kali.
 - Bot hanya menjual koin yang dibelinya sendiri.
 - Pembelian baru berhenti bila rugi terealisasi hari itu (WIB) mencapai `MAX_DAILY_LOSS_PERCENT`.
+- Opsional: jeda pembelian setelah rugi beruntun atau drawdown (`MAX_LOSS_STREAK`, `MAX_DRAWDOWN_PERCENT`), dan batas
+  selisih harga (`MAX_SPREAD_PERCENT`). Bawaannya mati.
 - Sinyal jual yang muncul saat bot mati tetap dijalankan begitu bot hidup lagi.
 - Permintaan ke bursa dijaga jauh di bawah batasnya; lihat [Batas permintaan](#batas-permintaan-indodax).
 - Lonjakan harga di atas 10% harus terlihat dua kali sebelum dipercaya.

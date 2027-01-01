@@ -21,10 +21,13 @@ import numpy as np
 
 import agent as A
 import features as F
+import forecast as FC
+import world
 from train_rl import PAIRS
 
 LEARNING = ("stop", "laju", "bobot", "gamma")  # mengubah cara belajar
 POLICY = ("yakin", "jera")  # mengubah cara memakai hasil belajar e0
+# Sumber di world.SOURCES, dan "ramal" (perkiraan peluang), menambah apa yang dilihat agen.
 SINCE, UNTIL = "2021-01-01", "2025-01-01"
 PERIODS = {"2021-2022": ("2021-01-01", "2023-01-01"), "2023-2024": ("2023-01-01", "2025-01-01")}
 STOP_LOOK = 1080  # candle; stop yang baru kena setelah 180 hari diabaikan
@@ -72,9 +75,12 @@ def stops(m):
 class Agent(A.Agent):
     """Agen sekarang ditambah penguatan yang dinyalakan satu per satu; tanpa itu hasilnya sama persis."""
 
-    def __init__(self, on=(), **kw):
+    def __init__(self, on=(), inputs=len(A.NAMES), **kw):
         super().__init__(**kw)
-        self.on, self.count, self.scale = frozenset(on), 0, np.ones(len(A.NAMES), np.float32)
+        if inputs != len(A.NAMES):
+            self.net = A.Net(self.members, inputs, kw.get("hidden", 32), kw.get("seed", 0))
+            self.target = [w.copy() for w in self.net.w]
+        self.on, self.count, self.scale = frozenset(on), 0, np.ones(inputs, np.float32)
         self.lr0, self.gamma0 = self.lr, self.gamma
 
     def edge(self, x):
@@ -153,9 +159,30 @@ class Agent(A.Agent):
         return out
 
 
+def chances(m, seed, make=FC.Forecaster):
+    """Perkiraan peluang yang benar-benar diucapkan sebelum kejadiannya: [waktu, koin, jangka waktu, 3]; NaN sebelum ada."""
+    begin = A.MIN_CANDLES + 1260  # tujuh bulan pertama hanya untuk belajar
+    f = make("240", m.pairs, m.time[0], m.time[0] + begin * A.STEP, seed=seed)
+    f.keep = 10**9
+    y = FC.outcomes(m, f.horizons)
+    f.learn(m, y, begin, f.FIRST)
+    while f.due(m):
+        f.advance(m, y)
+    out = np.full((*m.ok.shape, len(f.horizons), 3), np.nan, np.float32)
+    out[begin:begin + len(f.said)] = f.said
+    return out, y
+
+
+def foresee(m, seed):
+    """Perkiraan sebagai fitur: arah untuk 4 jam, 1 hari, dan 7 hari, serta peluang bergerak dalam 1 hari."""
+    p, _ = chances(m, seed)
+    x = np.stack([(p[:, :, i, FC.GAIN] - p[:, :, i, FC.LOSS]) * 5 for i in range(3)] + [(0.5 - p[:, :, 1, FC.FLAT]) * 4], -1)
+    m.x = np.concatenate([m.x, np.clip(np.nan_to_num(x), -4, 4)], -1).astype(np.float32)
+
+
 def walk(on, seed, m, first):
     """Jalur yang sama dengan agen di server: putuskan, catat, baru belajar."""
-    a = Agent(on, seed=seed * 101)
+    a = Agent(on, m.x.shape[-1], seed=seed * 101)
     a.prepare(m)
     t = int((first - m.time[0]) // A.STEP)
     A.pretrain(a, m, t)
@@ -319,7 +346,13 @@ def market(data):
 def run(idea, seed, folder, data="../data"):
     """Kebijakan memakai hasil belajar e0, jadi dinilai sekalian tanpa melatih ulang."""
     m = market(data)
-    edge, votes = walk(() if idea == "e0" else idea.split("+"), seed, m, when(SINCE))
+    on = [] if idea == "e0" else idea.split("+")
+    if set(on) - {*LEARNING, *world.SOURCES, "ramal"}:
+        raise SystemExit(f"ide tidak dikenal: {idea}")
+    if "ramal" in on:
+        foresee(m, seed)
+    world.add(m, data, [n for n in on if n in world.SOURCES])
+    edge, votes = walk(on, seed, m, when(SINCE))
     out = {idea: score(m, lambda: A.edge_policy(m, edge))}
     if idea == "e0":
         out["yakin"] = score(m, lambda: sure(m, edge, votes))

@@ -27,6 +27,7 @@ import (
 	"safe-mode/internal/exchange"
 	"safe-mode/internal/exchange/indodax"
 	"safe-mode/internal/exchange/paper"
+	"safe-mode/internal/forward"
 	"safe-mode/internal/hourly"
 	"safe-mode/internal/mode"
 	"safe-mode/internal/notify"
@@ -284,6 +285,15 @@ func run() error {
 			defer close(done)
 			hourly.Reporter{Model: sh.agent, Dir: cfg.DataDir, Pairs: cfg.Pairs, Hours: notifyHours(cfg), Night: notify.NewNight(cfg.DataDir).Take,
 				Zone: cfg.Zone, Send: tg.Silent, Bot: sh.summary, Now: time.Now}.Run(ctx)
+		}()
+		defer func() { stop(); <-done }() // sebelum antrean Telegram ditutup
+	}
+
+	if tg != nil {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			forward.Reporter{Dir: cfg.DataDir, Hours: notifyHours(cfg), Zone: cfg.Zone, Send: tg.Notify, Now: time.Now}.Run(ctx)
 		}()
 		defer func() { stop(); <-done }() // sebelum antrean Telegram ditutup
 	}

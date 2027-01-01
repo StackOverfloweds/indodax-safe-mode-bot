@@ -60,12 +60,9 @@ train-forecast: data data-15 ## Unduh candle lalu latih peringkat peluang koin (
 	@test -x $(PY) || { echo "Jalankan dulu: make setup-dl"; exit 1; }
 	@cd prediction_service && .venv/bin/python train_rl.py --only forecast
 
-maju: data ## Nilai kandidat penguatan agen pada data mulai 2027 (sekitar 10 menit, tidak mengubah bot)
+maju: data ## Nilai kandidat penguatan agen pada data mulai 2027 (server melakukannya sendiri tiap Jumat)
 	@test -x $(PY) || { echo "Jalankan dulu: make setup-dl"; exit 1; }
-	@cd prediction_service && .venv/bin/python world.py ../data && \
-		for s in 0 1 2; do for v in e0 vix tetangga; do echo "$$v $$s"; done; done | \
-		OPENBLAS_NUM_THREADS=1 nice xargs -P 6 -L 1 sh -c '.venv/bin/python lab.py maju $$0 $$1 ../data/maju' && \
-		.venv/bin/python lab.py report ../data/maju
+	@cd prediction_service && .venv/bin/python maju.py ../data sekarang
 
 cadangan: ## Cadangkan hasil belajar agen dan riwayat candle-nya
 	@cd prediction_service && .venv/bin/python cadangan.py simpan

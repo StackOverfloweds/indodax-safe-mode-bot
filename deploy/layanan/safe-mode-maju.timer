@@ -1,0 +1,9 @@
+[Unit]
+Description=Uji berjalan, diperiksa tiap hari dan dikerjakan seminggu sekali
+
+[Timer]
+OnCalendar=*-*-* 00:45:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

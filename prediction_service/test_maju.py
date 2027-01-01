@@ -46,7 +46,7 @@ class Forward(unittest.TestCase):
         np.testing.assert_array_equal(votes, want[1])
 
     def test_changed_history_is_refused(self):
-        path, c = os.path.join(self.dir.name, "x.npz"), coins(2800)
+        path, c = os.path.join(self.dir.name, "x.npz"), coins(2900)
         M.Runner(path, A.Market(c), 0, L.when(M.SINCE)).catch_up()
         with self.assertRaises(ValueError):
             M.Runner(path, A.Market({p: x[50:] for p, x in c.items()}), 0, L.when(M.SINCE))

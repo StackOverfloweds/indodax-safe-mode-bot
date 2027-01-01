@@ -34,8 +34,10 @@ def get(url):
 def write(folder, name, rows):
     if len(rows) < 100:
         raise ValueError(f"{name}: datanya terlalu sedikit")
-    with open(os.path.join(folder, name + ".csv"), "w", newline="") as f:
+    path = os.path.join(folder, name + ".csv")
+    with open(path + ".tmp", "w", newline="") as f:
         csv.writer(f).writerows(rows)
+    os.replace(path + ".tmp", path)
 
 
 def months(first, now):
@@ -70,19 +72,24 @@ def seconds(v):
     return v // 1_000_000 if v > 10**14 else v // 1000
 
 
-def download(data, now=None):
+def download(data, now=None, names=(*FRED, "takut", "funding", "btcusdt")):
     now, folder = now or time.time(), os.path.join(data, "dunia")
     os.makedirs(folder, exist_ok=True)
     for name, (code, _) in FRED.items():
+        if name not in names:
+            continue
         text = get(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={code}&cosd=2018-01-01").decode()
         rows = [(int(np.datetime64(d, "s").astype(int)), float(v)) for d, v in list(csv.reader(io.StringIO(text)))[1:] if v not in ("", ".")]
         write(folder, name, rows)
-    fear = json.loads(get("https://api.alternative.me/fng/?limit=0&format=json"))["data"]
-    write(folder, "takut", sorted((int(r["timestamp"]), float(r["value"])) for r in fear))
-    write(folder, "funding", archive("futures/um/monthly/fundingRate/BTCUSDT/BTCUSDT-fundingRate-{}.zip", (2020, 1),
-                                     lambda r: (seconds(r[0]), float(r[2])), now))
-    write(folder, "btcusdt", archive("spot/monthly/klines/BTCUSDT/4h/BTCUSDT-4h-{}.zip", (2018, 1),
-                                     lambda r: (seconds(r[0]), float(r[4])), now))
+    if "takut" in names:
+        fear = json.loads(get("https://api.alternative.me/fng/?limit=0&format=json"))["data"]
+        write(folder, "takut", sorted((int(r["timestamp"]), float(r["value"])) for r in fear))
+    if "funding" in names:
+        write(folder, "funding", archive("futures/um/monthly/fundingRate/BTCUSDT/BTCUSDT-fundingRate-{}.zip", (2020, 1),
+                                         lambda r: (seconds(r[0]), float(r[2])), now))
+    if "btcusdt" in names:
+        write(folder, "btcusdt", archive("spot/monthly/klines/BTCUSDT/4h/BTCUSDT-4h-{}.zip", (2018, 1),
+                                         lambda r: (seconds(r[0]), float(r[4])), now))
 
 
 def series(data, name):

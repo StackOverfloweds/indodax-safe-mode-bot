@@ -11,18 +11,13 @@ Data mulai 2025 tidak dimuat: sudah terpakai saat memilih agen, jadi bukan lagi 
   python lab.py run stop 0 hasil/    # satu ide, satu bilangan acak
   python lab.py report hasil/
 
-Uji berjalan: kode dan pengaturan yang sama persis, dinilai hanya pada candle mulai 2027 yang belum ada saat
-semua ini ditulis. Jalankan kapan saja setelah make data:
-
-  python lab.py maju e0 0 maju/
-  python lab.py report maju/
+Uji berjalan pada candle mulai 2027 ada di maju.py.
 """
 
 import copy
 import json
 import os
 import sys
-import time
 
 import numpy as np
 
@@ -37,7 +32,6 @@ POLICY = ("yakin", "jera")  # mengubah cara memakai hasil belajar e0
 # Sumber di world.SOURCES, dan "ramal" (perkiraan peluang), menambah apa yang dilihat agen.
 SINCE, UNTIL = "2021-01-01", "2025-01-01"
 PERIODS = {"2021-2022": ("2021-01-01", "2023-01-01"), "2023-2024": ("2023-01-01", "2025-01-01")}
-FORWARD = "2027-01-01"
 STOP_LOOK = 1080  # candle; stop yang baru kena setelah 180 hari diabaikan
 
 
@@ -339,17 +333,28 @@ def metrics(curve, trades, cost):
             "biaya": round(cost * 100, 1), "pemulihan": round(s["hasil"] / max(s["drawdown"], 0.01), 2)}
 
 
-def score(m, make, since=SINCE, until=UNTIL, periods=None):
+def index(m, s):
+    return min(int((when(s) - m.time[0]) // A.STEP), len(m.time))
+
+
+def curve_score(m, want, since, a, b):
+    """Nilai periode a sampai b dari simulasi yang sudah berjalan sejak since."""
+    lo = index(m, since)
+    curve = np.concatenate([[1.0], A.simulate(m, lo, index(m, b), want)[0]])
+    c = curve[index(m, a) - lo:]
+    return A.stats(c[1:] / c[0])
+
+
+def score(m, make):
     """make() membuat kebijakan baru, karena memori kegagalan harus mulai kosong di setiap simulasi."""
-    at = lambda s: min(int((when(s) - m.time[0]) // A.STEP), len(m.time))
-    lo, out = at(since), {}
-    curve, _ = A.simulate(m, lo, at(until), make())
+    lo, out = index(m, SINCE), {}
+    curve, _ = A.simulate(m, lo, index(m, UNTIL), make())
     curve = np.concatenate([[1.0], curve])
-    for name, (a, b) in (periods or PERIODS).items():
-        c = curve[at(a) - lo:at(b) - lo]
+    for name, (a, b) in PERIODS.items():
+        c = curve[index(m, a) - lo:index(m, b) - lo]
         out[name] = A.stats(c[1:] / c[0])
         for label, capital, cap in (("100rb", 101252.0, None), ("100rb rugi maks 5%", 101252.0, 0.05), ("1jt", 1e6, None)):
-            out[f"{name} dompet {label}"] = metrics(*wallet(m, at(a), at(b), make(), capital, cap=cap))
+            out[f"{name} dompet {label}"] = metrics(*wallet(m, index(m, a), index(m, b), make(), capital, cap=cap))
     return out
 
 
@@ -360,29 +365,22 @@ def market(data, until=UNTIL):
     return A.Market(coins)
 
 
-def run(idea, seed, folder, data="../data", forward=False):
+def run(idea, seed, folder, data="../data"):
     """Kebijakan memakai hasil belajar e0, jadi dinilai sekalian tanpa melatih ulang."""
-    since, until, periods = SINCE, UNTIL, PERIODS
-    if forward:  # belajar awal seperti agen di server; 2023-2026 hanya dilewati, tidak dinilai
-        now = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
-        since, until, periods = "2023-01-01", now, {"mulai 2027": (FORWARD, now)}
-    m = market(data, until)
-    if forward and m.time[-1] < when(FORWARD) + 14 * 86400:
-        raise SystemExit("data 2027 belum sampai dua minggu; jalankan make data nanti")
+    m = market(data)
     on = [] if idea == "e0" else idea.split("+")
     if set(on) - {*LEARNING, *world.SOURCES, *world.FAKES, "ramal"}:
         raise SystemExit(f"ide tidak dikenal: {idea}")
     if "ramal" in on:
         foresee(m, seed)
     world.add(m, data, [n for n in on if n in world.SOURCES + world.FAKES])
-    edge, votes = walk(on, seed, m, when(since), tail=forward)
-    judged = lambda make: score(m, make, since, until, periods)
-    out = {idea: judged(lambda: A.edge_policy(m, edge))}
+    edge, votes = walk(on, seed, m, when(SINCE))
+    out = {idea: score(m, lambda: A.edge_policy(m, edge))}
     if idea == "e0":
-        out["yakin"] = judged(lambda: sure(m, edge, votes))
-        out["jera"] = judged(lambda: Wary(m, edge))
+        out["yakin"] = score(m, lambda: sure(m, edge, votes))
+        out["jera"] = score(m, lambda: Wary(m, edge))
         if seed == 0:
-            out["tren"] = judged(lambda: A.trend_policy(m))
+            out["tren"] = score(m, lambda: A.trend_policy(m))
     os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, f"{idea}-{seed}.json"), "w") as f:
         json.dump(out, f)
@@ -430,8 +428,6 @@ def report(folder):
         print(f"\n{p}\n{'':14}" + "".join(f"{k:>14}" for k in keys))
         for idea, r in rows.items():
             print(f"{idea:14}" + "".join(f"{np.mean([x[p][k] for x in r.values()]):14.2f}" for k in keys))
-    if set(PERIODS) - set(base[min(base)]):
-        return  # uji berjalan dibaca apa adanya; syaratnya berlaku untuk dua periode lama
     print()
     for idea, r in rows.items():
         if idea not in ("e0", "tren"):
@@ -441,8 +437,8 @@ def report(folder):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] in ("run", "maju"):
-        run(sys.argv[2], int(sys.argv[3]), sys.argv[4], forward=sys.argv[1] == "maju")
+    if sys.argv[1] == "run":
+        run(sys.argv[2], int(sys.argv[3]), sys.argv[4])
     elif sys.argv[1] == "confirm":
         confirm(sys.argv[2])
     else:

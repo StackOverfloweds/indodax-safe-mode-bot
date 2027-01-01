@@ -65,15 +65,22 @@ tren jarang membeli. Batas ini pengaman untuk keadaan yang belum pernah terjadi,
 
 ## Uji berjalan 2027
 
-Kodenya dikunci pada 1 Januari 2027, jadi candle sesudahnya adalah ujian yang benar-benar bersih. Jalankan kapan saja setelah
-pertengahan Januari 2027; makin lama makin berarti:
+Kandidatnya dikunci pada 1 Januari 2027, jadi candle sesudahnya adalah ujian yang benar-benar bersih. Yang dibandingkan: agen
+sekarang, `yakin`, `jera`, `vix`, `tetangga`, dan strategi tren. Kandidat utamanya `vix`.
 
-```bash
-make maju
-```
+Server mengerjakannya sendiri lewat `safe-mode-maju.timer` dan mengirim hasilnya ke Telegram:
 
-Yang dibandingkan: agen sekarang, `yakin`, `jera`, `vix`, `tetangga`, dan strategi tren. Kandidat utamanya `vix`. Sebelum sekitar
-enam bulan hasilnya belum bisa dipakai memutuskan apa pun.
+- laporan pertama Jumat 15 Januari 2027 sekitar 09.00 WITA, lalu setiap Jumat;
+- bila gagal, dicoba lagi besoknya dan gangguannya diberitahukan; bila prosesnya mati, bot memberi tahu laporannya tidak datang;
+- prioritasnya paling rendah dan memorinya dibatasi, sehingga bot didahulukan;
+- **tidak ada kandidat yang dipasang otomatis.**
+
+Hasilnya mulai disimpulkan setelah 26 minggu, sekitar Juli 2027. Syaratnya ditetapkan sebelum ada hasil: Sharpe minimal 0,10 di
+atas agen sekarang dan tidak kalah dari strategi tren, drawdown tidak lebih besar dari agen sekarang, untung, dan menang di
+ketiga ulangan. Enam bulan tetap singkat, jadi yang lolos baru layak ditinjau, bukan langsung dipakai.
+
+Hasil belajar tiap kandidat ada di `data/maju/otak` dan riwayat mingguannya di `data/maju/riwayat.jsonl`. Untuk menjalankannya
+sendiri di komputer: `make maju`.
 
 ## 1 Januari 2027: enam ide, tidak ada yang lolos
 

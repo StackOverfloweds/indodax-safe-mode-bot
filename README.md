@@ -89,6 +89,8 @@ Saringan ini penting: tanpanya strategi yang sama rugi besar, lihat [docs/strate
 - Setiap order punya ID unik yang disimpan sebelum dikirim, sehingga tidak terkirim dua kali.
 - Bot hanya menjual koin yang dibelinya sendiri.
 - Pembelian baru berhenti bila rugi terealisasi hari itu (WIB) mencapai `MAX_DAILY_LOSS_PERCENT`.
+- Opsional: jeda pembelian setelah rugi beruntun atau drawdown (`MAX_LOSS_STREAK`, `MAX_DRAWDOWN_PERCENT`), dan batas
+  selisih harga (`MAX_SPREAD_PERCENT`). Bawaannya mati.
 - Sinyal jual yang muncul saat bot mati tetap dijalankan begitu bot hidup lagi.
 - Permintaan ke bursa dijaga jauh di bawah batasnya; lihat [Batas permintaan](#batas-permintaan-indodax).
 - Lonjakan harga di atas 10% harus terlihat dua kali sebelum dipercaya.
@@ -171,6 +173,11 @@ ke depan, dan hasil perkiraan sebelumnya. Tiap jam model mendapat hadiah bila ar
 hukuman bila lebih banyak yang salah: 10 poin per koin selisihnya, jadi tebakan acak rata-rata 0 poin. Poin ini hanya
 rapor di pesan; pelatihan model memakai penilaiannya sendiri. Perkiraan ini tidak memicu beli atau jual. Sampai Desember
 2026 arahnya belum lebih baik dari tebakan acak, sedangkan peluang gerak besarnya cukup sesuai kenyataan.
+
+**Berita ramai** di laporan itu berasal dari `safe-mode-berita.timer`, yang setiap 30 menit membaca judul dari The Block,
+Cointelegraph, Decrypt, Federal Reserve, dan SEC. Judul dikelompokkan dan diberi skor menurut lonjakan, jumlah sumber,
+kebaruan, dan kaitannya dengan koin utama. Berita **tidak memengaruhi beli atau jual**; arsipnya di `data/berita` dipakai
+untuk mengukur dampaknya setelah datanya cukup (`python berita.py dampak`).
 
 **Jam pengiriman** diatur `NOTIFY_HOURS` (bawaan 7-22). Di luar jam itu hanya pesan bahaya yang dikirim: bot mati atau
 macet (dan saat pulih), serta masalah pada mode uang sungguhan ketika bot memegang koin atau batas rugi harian tercapai.

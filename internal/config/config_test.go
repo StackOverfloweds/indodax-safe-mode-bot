@@ -43,6 +43,10 @@ func TestInvalidValuesAreRejected(t *testing.T) {
 		"TIMEFRAME_MINUTES":    "7",
 		"SELL_TAX_PERCENT":     "-1",
 		"MAX_POSITION_PERCENT": "150",
+		"MAX_LOSS_STREAK":      "-1",
+		"MAX_DRAWDOWN_PERCENT": "101",
+		"LOSS_PAUSE_HOURS":     "0",
+		"MAX_SPREAD_PERCENT":   "-1",
 		"API_TOKEN":            "pendek",
 		"CORS_ORIGINS":         "*",
 	} {

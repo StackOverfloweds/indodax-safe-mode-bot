@@ -1,0 +1,10 @@
+[Unit]
+Description=Mengumpulkan judul berita untuk safe-mode
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/safe-mode/prediction_service
+ExecStart=%h/safe-mode/prediction_service/.venv/bin/python berita.py kumpul %h/safe-mode/data
+Nice=15
+MemoryMax=200M
+TimeoutStartSec=120

@@ -28,6 +28,7 @@ units() {
 }
 backup() {
     systemctl --user enable -q --now safe-mode-pantau.timer || echo "::warning::Pemantau bot gagal dipasang."
+    systemctl --user enable -q --now safe-mode-maju.timer || echo "::warning::Uji berjalan gagal dipasang."
     systemctl --user enable -q --now safe-mode-berita.timer || echo "::warning::Pengumpul berita gagal dipasang."
     systemctl --user enable -q --now safe-mode-cadangan.timer &&
         systemctl --user start safe-mode-cadangan.service &&

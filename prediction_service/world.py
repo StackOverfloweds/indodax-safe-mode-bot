@@ -27,7 +27,8 @@ VISION = "https://data.binance.vision/data/"
 
 
 def get(url):
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=60) as r:
+    # Tanpa User-Agent buatan: FRED menggantungkan permintaan yang mengaku sebagai browser.
+    with urllib.request.urlopen(url, timeout=60) as r:
         return r.read()
 
 

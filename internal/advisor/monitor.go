@@ -8,17 +8,18 @@ import (
 
 // Monitor menyimpan rapor agen terakhir agar API dashboard tidak menunggu layanannya.
 type Monitor struct {
-	mode  string // decide, watch, off
-	paper bool
-	agent *Agent
+	mode    string // decide, watch, off
+	paper   bool
+	consent bool // setiap pembelian butuh persetujuan agen
+	agent   *Agent
 
 	mu  sync.RWMutex
 	now AgentStatus
 }
 
-func NewMonitor(mode string, paper bool, a *Agent) *Monitor {
-	m := &Monitor{mode: mode, paper: paper, agent: a}
-	m.now = AgentStatus{Mode: mode, Years: []Versus{}, Curve: []AgentPoint{}}
+func NewMonitor(mode string, paper, consent bool, a *Agent) *Monitor {
+	m := &Monitor{mode: mode, paper: paper, consent: consent, agent: a}
+	m.now = AgentStatus{Mode: mode, Consent: consent, Years: []Versus{}, Curve: []AgentPoint{}}
 	return m
 }
 
@@ -38,7 +39,7 @@ func (m *Monitor) refresh(ctx context.Context) {
 	} else {
 		s.Deciding = m.mode == "decide" && (m.paper || s.Approved)
 	}
-	s.Mode = m.mode
+	s.Mode, s.Consent = m.mode, m.consent
 	m.mu.Lock()
 	m.now = s
 	m.mu.Unlock()

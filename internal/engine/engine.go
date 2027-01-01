@@ -67,6 +67,8 @@ type Config struct {
 	// live hanya bila agen sudah lulus syarat.
 	Agent        Decider
 	AgentDecides bool
+	// AgentConsent: setiap pembelian butuh persetujuan agen, juga bila sinyalnya dari strategi tren.
+	AgentConsent bool
 	// Candidates menambah koin di luar Pairs yang sedang layak dibeli; boleh nil.
 	Candidates func() []string
 	// Order mengurutkan koin dari peluang tertinggi, agar jatah yang terbatas dipakai koin
@@ -540,6 +542,8 @@ func (e *Engine) enter(ctx context.Context, pair string, rules exchange.Rules, i
 		return skip("pembelian dijeda")
 	case e.cfg.Policy.Halted(e.st.Day):
 		return skip("batas rugi harian tercapai")
+	case e.refusal(pair, m.signal, m.decision) != "":
+		return skip(e.refusal(pair, m.signal, m.decision))
 	case e.cfg.Policy.Resting(e.st.Guard, e.now()):
 		return skip("jeda setelah rugi")
 	case !rules.Tradable:

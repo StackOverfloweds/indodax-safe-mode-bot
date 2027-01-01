@@ -65,6 +65,22 @@ func (e *Engine) decide(ctx context.Context, pair string) {
 	}
 }
 
+// refusal adalah alasan agen belum menyetujui pembelian; kosong bila boleh membeli. Agen yang
+// tidak menjawab dianggap menolak. Aman dipanggil dari goroutine lain.
+func (e *Engine) refusal(pair string, s strategy.Signal, d *advisor.Decision) string {
+	switch {
+	case !e.cfg.AgentConsent:
+		return ""
+	case !slices.Contains(e.cfg.Pairs, pair):
+		return "koin ini belum dipelajari agen"
+	case d == nil || !d.CandleTime.Equal(s.CandleTime):
+		return "agen belum menjawab"
+	case !d.Enter:
+		return fmt.Sprintf("agen belum setuju, perkiraan keuntungan %s, butuh di atas %s", signed(d.Edge), signed(d.BuyAbove))
+	}
+	return ""
+}
+
 func (e *Engine) askAgent(ctx context.Context, pair string) {
 	m := e.mem[pair]
 	if e.now().Before(e.agentAt) {
@@ -76,8 +92,12 @@ func (e *Engine) askAgent(ctx context.Context, pair string) {
 	if err != nil {
 		e.agentAt = e.now().Add(adviseRetry)
 		if !e.agentDown {
+			outage := "Agen tidak menjawab; setelah 10 menit bot memakai strategi tren"
+			if e.cfg.AgentConsent {
+				outage = "Agen tidak menjawab; bot tidak membeli sampai agen kembali, penjualan tetap berjalan"
+			}
 			log.Printf("[%s] agen tidak menjawab: %v", pair, err)
-			e.trace("error", pair, "Agen tidak menjawab; setelah 10 menit bot memakai strategi tren")
+			e.trace("error", pair, outage)
 		}
 		e.agentDown = true
 		return

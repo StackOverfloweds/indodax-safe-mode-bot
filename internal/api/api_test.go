@@ -25,7 +25,7 @@ import (
 
 var noScan = scan.New(scan.Config{Mode: "off"}, nil).Result
 var noRank = outlook.New(nil, nil, "", nil, nil).Board
-var noAgent = advisor.NewMonitor("off", true, nil).Status
+var noAgent = advisor.NewMonitor("off", true, false, nil).Status
 
 const token = "token-uji-yang-cukup-panjang"
 
@@ -169,7 +169,7 @@ func TestCandlesAndTrades(t *testing.T) {
 }
 
 // Field JSON setiap tipe harus sama persis dengan daftar required pada kontrak,
-// karena tipe di repo frontend dihasilkan dari file itu.
+// karena tipe di repo frontend dihasilkan dari file itu. Field omitempty dicatat tanpa required.
 func TestOpenAPIMatchesTypes(t *testing.T) {
 	raw, err := os.ReadFile("../../docs/openapi.yaml")
 	if err != nil {
@@ -197,7 +197,15 @@ func TestOpenAPIMatchesTypes(t *testing.T) {
 		want := strings.Split(m[1], ", ")
 		var got []string
 		for i := range typ.NumField() {
-			got = append(got, typ.Field(i).Tag.Get("json"))
+			field, optional := strings.CutSuffix(typ.Field(i).Tag.Get("json"), ",omitempty")
+			if !optional {
+				got = append(got, field)
+				continue
+			}
+			body := regexp.MustCompile(`(?s)(?:^|\n)    ` + name + `:\n(.*?)(?:\n    \w|$)`).FindStringSubmatch(schemas)
+			if !strings.Contains(body[1], "\n        "+field+":") {
+				t.Errorf("%s.%s tidak ada di kontrak", name, field)
+			}
 		}
 		slices.Sort(want)
 		slices.Sort(got)

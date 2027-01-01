@@ -27,7 +27,7 @@ func TestAgentContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Mode, s.Deciding, s.Recent.Year = "decide", true, "-" // diisi bot, bukan agen
+	s.Mode, s.Deciding, s.Consent, s.Recent.Year = "decide", true, true, "-" // diisi bot, bukan agen
 	filled(t, "Status", reflect.ValueOf(s))
 	f, err := a.Forecast(ctx, []string{"a_idr"})
 	if err != nil {

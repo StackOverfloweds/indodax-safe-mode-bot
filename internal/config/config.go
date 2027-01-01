@@ -65,6 +65,8 @@ type Config struct {
 	DLURL    string // layanan prediksi, kosong = nonaktif
 	DLSizing bool   // prediksi boleh mengecilkan posisi
 	RLMode   string // agen: decide, watch, off
+	// RLConsent: pembelian wajib disetujui agen. Hanya berlaku bila RLMode decide.
+	RLConsent bool
 
 	TelegramToken, TelegramChatID string // kosong = tanpa notifikasi
 	HourlyReport                  bool
@@ -156,9 +158,10 @@ func FromEnv(getenv func(string) string) (*Config, error) {
 		EntryTTL:       r.seconds("ENTRY_TTL_SECONDS", 900),
 		PaperBalance:   r.float("PAPER_BALANCE_IDR", 1000000),
 
-		DLURL:    r.str("DL_URL", ""),
-		DLSizing: r.boolean("DL_SIZING", false),
-		RLMode:   r.str("RL_MODE", "decide"),
+		DLURL:     r.str("DL_URL", ""),
+		DLSizing:  r.boolean("DL_SIZING", false),
+		RLMode:    r.str("RL_MODE", "decide"),
+		RLConsent: r.boolean("RL_CONSENT", true),
 
 		TelegramToken:  r.str("TELEGRAM_BOT_TOKEN", ""),
 		TelegramChatID: r.str("TELEGRAM_CHAT_ID", ""),

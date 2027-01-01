@@ -69,7 +69,7 @@ func TestMonitor(t *testing.T) {
 			"recent":null,"curve":[[100,1.01,0.99]]}`, approved)
 	}))
 	defer srv.Close()
-	live, paper := NewMonitor("decide", false, NewAgent(srv.URL)), NewMonitor("decide", true, NewAgent(srv.URL))
+	live, paper := NewMonitor("decide", false, true, NewAgent(srv.URL)), NewMonitor("decide", true, false, NewAgent(srv.URL))
 	live.refresh(context.Background())
 	paper.refresh(context.Background())
 	if s := paper.Status(); !s.Deciding || s.Lessons != 7 || s.Years[0].Agent.Return != -1.7 || s.Years[0].Trend.Trades != 40 || s.Curve[0] != (AgentPoint{100, 1.01, 0.99}) {

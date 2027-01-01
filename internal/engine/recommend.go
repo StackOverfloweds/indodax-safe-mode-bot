@@ -104,6 +104,8 @@ func (e *Engine) Recommend(a account.Snapshot) Recommendation {
 			}
 		case s.Signal.Action == strategy.Buy && !rule.Tradable:
 			out.Reason = "Sinyal beli, tetapi pasar dihentikan bursa"
+		case s.Signal.Action == strategy.Buy && e.refusal(s.Pair, s.Signal, s.Decision) != "":
+			out.Reason = "Sinyal beli, tetapi " + e.refusal(s.Pair, s.Signal, s.Decision)
 		case s.Signal.Action == strategy.Buy && r.Fits > 0 && buys >= r.Fits:
 			out.Reason = fmt.Sprintf("Sinyal beli, tetapi modal ini hanya cukup untuk %d koin", r.Fits)
 		case s.Signal.Action == strategy.Buy:

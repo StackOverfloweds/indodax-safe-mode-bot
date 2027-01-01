@@ -60,9 +60,9 @@ type AgentPoint struct {
 // AgentStatus adalah rapor agen. Semua angkanya dari keputusan yang dibuat sebelum
 // candle-nya dipelajari.
 type AgentStatus struct {
-	Mode         string       `json:"mode"`     // decide, watch, off
-	Deciding     bool         `json:"deciding"` // keputusannya sedang dijalankan bot
-	Consent      bool         `json:"consent"`  // setiap pembelian butuh persetujuannya
+	Mode         string       `json:"mode"`              // decide, watch, off
+	Deciding     bool         `json:"deciding"`          // keputusannya sedang dijalankan bot
+	Consent      bool         `json:"consent,omitempty"` // setiap pembelian butuh persetujuannya
 	Approved     bool         `json:"approved"`
 	Lessons      int          `json:"lessons"`
 	LearnedUntil time.Time    `json:"learned_until"`

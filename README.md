@@ -174,6 +174,11 @@ hukuman bila lebih banyak yang salah: 10 poin per koin selisihnya, jadi tebakan 
 rapor di pesan; pelatihan model memakai penilaiannya sendiri. Perkiraan ini tidak memicu beli atau jual. Sampai Desember
 2026 arahnya belum lebih baik dari tebakan acak, sedangkan peluang gerak besarnya cukup sesuai kenyataan.
 
+**Berita ramai** di laporan itu berasal dari `safe-mode-berita.timer`, yang setiap 30 menit membaca judul dari The Block,
+Cointelegraph, Decrypt, Federal Reserve, dan SEC. Judul dikelompokkan dan diberi skor menurut lonjakan, jumlah sumber,
+kebaruan, dan kaitannya dengan koin utama. Berita **tidak memengaruhi beli atau jual**; arsipnya di `data/berita` dipakai
+untuk mengukur dampaknya setelah datanya cukup (`python berita.py dampak`).
+
 **Jam pengiriman** diatur `NOTIFY_HOURS` (bawaan 7-22). Di luar jam itu hanya pesan bahaya yang dikirim: bot mati atau
 macet (dan saat pulih), serta masalah pada mode uang sungguhan ketika bot memegang koin atau batas rugi harian tercapai.
 Kejadian lain dan hasil perkiraannya dirangkum di laporan pertama pagi.

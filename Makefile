@@ -5,7 +5,7 @@ DAYS ?= 365
 N ?= 50
 PY := prediction_service/.venv/bin/python
 
-.PHONY: help setup token setup-dl build start paper stop restart status logs data data-15 train train-rl train-forecast cadangan pulihkan backtest test
+.PHONY: help setup token setup-dl build start paper stop restart status logs data data-15 train train-rl train-forecast maju cadangan pulihkan backtest test
 
 help: ## Tampilkan daftar perintah
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## /{printf "  make %-15s %s\n", $$1, $$2}' Makefile
@@ -59,6 +59,13 @@ train-rl: data ## Unduh candle lalu latih agen reinforcement learning (sekitar 5
 train-forecast: data data-15 ## Unduh candle lalu latih peringkat peluang koin (pertama kali sekitar 15 menit)
 	@test -x $(PY) || { echo "Jalankan dulu: make setup-dl"; exit 1; }
 	@cd prediction_service && .venv/bin/python train_rl.py --only forecast
+
+maju: data ## Nilai kandidat penguatan agen pada data mulai 2027 (sekitar 10 menit, tidak mengubah bot)
+	@test -x $(PY) || { echo "Jalankan dulu: make setup-dl"; exit 1; }
+	@cd prediction_service && .venv/bin/python world.py ../data && \
+		for s in 0 1 2; do for v in e0 vix tetangga; do echo "$$v $$s"; done; done | \
+		OPENBLAS_NUM_THREADS=1 nice xargs -P 6 -L 1 sh -c '.venv/bin/python lab.py maju $$0 $$1 ../data/maju' && \
+		.venv/bin/python lab.py report ../data/maju
 
 cadangan: ## Cadangkan hasil belajar agen dan riwayat candle-nya
 	@cd prediction_service && .venv/bin/python cadangan.py simpan

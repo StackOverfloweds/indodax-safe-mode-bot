@@ -143,3 +143,56 @@ func TestSmallCapital(t *testing.T) {
 		t.Error("membeli di bawah nilai minimum")
 	}
 }
+
+func TestGuardRestsThenRecovers(t *testing.T) {
+	p := policy
+	p.MaxLossStreak, p.LossPause = 3, 48*time.Hour
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	var g Guard
+	for _, pnl := range []float64{-1, -1, 5, -1, -1} { // untung memutus rugi beruntun
+		g = p.Record(g, pnl, 1000, true, now)
+	}
+	g = p.Record(g, -1, 1000, false, now) // penjualan sebagian belum dihitung satu rugi
+	if p.Resting(g, now) || g.Losses != 2 {
+		t.Fatalf("belum waktunya jeda: %+v", g)
+	}
+	g = p.Record(g, -1, 1000, true, now)
+	if !p.Resting(g, now.Add(47*time.Hour)) || p.Resting(g, now.Add(48*time.Hour)) {
+		t.Fatalf("jeda harus tepat 48 jam: %+v", g)
+	}
+	if again := p.Record(g, -500, 1000, true, now.Add(time.Hour)); again != g {
+		t.Errorf("rugi selama jeda tidak boleh memperpanjang jeda: %+v", again)
+	}
+	later := now.Add(49 * time.Hour)
+	if g = p.Record(g, -1, 1000, true, later); g.Losses != 1 || p.Resting(g, later) {
+		t.Errorf("setelah jeda harus mulai dari nol: %+v", g)
+	}
+	if policy.Resting(Guard{Until: later.Add(time.Hour)}, later) {
+		t.Error("mematikan batas harus mengakhiri jeda")
+	}
+}
+
+func TestGuardDrawdownFromPeak(t *testing.T) {
+	p := policy
+	p.MaxDrawdownPct, p.LossPause = 10, time.Hour
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	g := p.Record(Guard{}, 200, 1000, true, now)
+	if g = p.Record(g, -99, 1000, true, now); p.Resting(g, now) {
+		t.Fatal("turun 9,9% belum mencapai batas")
+	}
+	if g = p.Record(g, -1, 1000, true, now); !p.Resting(g, now) {
+		t.Fatal("turun 10% dari puncak harus dijeda, walau totalnya masih untung")
+	}
+}
+
+func TestWide(t *testing.T) {
+	p := policy
+	tick := exchange.Ticker{Bid: 100, Ask: 101.5}
+	if p.Wide(tick) {
+		t.Error("nonaktif secara bawaan")
+	}
+	p.MaxSpreadPct = 1
+	if !p.Wide(tick) || p.Wide(exchange.Ticker{Bid: 100, Ask: 100.9}) || !p.Wide(exchange.Ticker{Ask: 100}) {
+		t.Error("batas selisih harga salah")
+	}
+}

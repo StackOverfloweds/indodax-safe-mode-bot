@@ -76,6 +76,7 @@ type state struct {
 	Scores  []tally   `json:"scores"`
 	Agent   int       `json:"agent_lessons"`
 	Lessons int       `json:"forecast_lessons"`
+	News    []string  `json:"news"` // tautan berita yang sudah dikirim
 }
 
 // Run mengirim laporan sampai ctx selesai.
@@ -153,6 +154,7 @@ func (r Reporter) step(ctx context.Context, st *state) (msg string, done bool) {
 		return "", true // perkembangan belajar dihitung sejak laporan yang terakhir dikirim
 	}
 	learning(&b, st, f, err, agent, agentErr, r.Zone)
+	r.news(&b, st, now)
 	st.Sent = hour
 	return strings.TrimSpace(b.String()), true
 }

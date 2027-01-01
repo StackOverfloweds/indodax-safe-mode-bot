@@ -517,6 +517,7 @@ components:
       properties:
         mode: { type: string, enum: [decide, watch, "off"] }
         deciding: { type: boolean, description: Keputusan agen sedang dijalankan bot }
+        consent: { type: boolean, description: "Setiap pembelian butuh persetujuan agen, juga bila sinyalnya dari strategi tren" }
         approved: { type: boolean, description: Lulus syarat untuk memutuskan di mode live }
         lessons: { type: integer }
         learned_until: { type: string, format: date-time }

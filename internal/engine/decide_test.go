@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -112,5 +113,80 @@ func TestAgentOnlyWatchesOrSkipsOtherCoins(t *testing.T) {
 	r.wantPosition(false)
 	if b.calls != 0 {
 		t.Error("agen dipakai pada koin yang tidak dipelajarinya")
+	}
+}
+
+// consentRig: mode live dengan agen yang belum lulus dan sinyal beli dari strategi tren.
+func consentRig(t *testing.T, a *fakeAgent) *rig {
+	r := agentRig(t, a)
+	r.e.cfg.Mode, r.e.cfg.AgentConsent, r.action = "live", true, strategy.Buy
+	return r
+}
+
+func TestTrendBuyNeedsAgentConsent(t *testing.T) {
+	a := &fakeAgent{stay: true}
+	r := consentRig(t, a)
+	r.step(1_000_000)
+	r.wantPosition(false)
+	if s := r.status(); s.Decider != "trend" || !strings.Contains(s.Note, "agen belum setuju") {
+		t.Errorf("%+v", s)
+	}
+	a.enter = true
+	r.nextCandle()
+	r.step(1_000_000)
+	r.wantPosition(true)
+	// Agen hanya menjaga pembelian: jual mengikuti strategi tren walau agen ingin memegang.
+	r.action = strategy.Sell
+	r.nextCandle()
+	r.step(1_000_000)
+	r.wantPosition(false)
+	r.wantTrade(risk.TrendExit)
+}
+
+func TestNoConsentWhileAgentDown(t *testing.T) {
+	a := &fakeAgent{enter: true, stay: true}
+	r := consentRig(t, a)
+	r.step(1_000_000)
+	r.wantPosition(true)
+	a.err = errors.New("mati")
+	r.step(949_000) // stop loss tetap jalan
+	r.wantPosition(false)
+	r.wantTrade(risk.StopLoss)
+	r.nextCandle()
+	r.now = r.now.Add(agentGrace + time.Minute)
+	r.step(1_000_000)
+	r.wantPosition(false)
+	if s := r.status(); s.Note != "agen belum menjawab" {
+		t.Errorf("%+v", s)
+	}
+}
+
+func TestOldConsentDoesNotCarryOver(t *testing.T) {
+	r := consentRig(t, &fakeAgent{})
+	at := r.now
+	d := &advisor.Decision{CandleTime: at, Enter: true}
+	if why := r.e.refusal(pair, strategy.Signal{CandleTime: at}, d); why != "" {
+		t.Error(why)
+	}
+	if r.e.refusal(pair, strategy.Signal{CandleTime: at.Add(time.Hour)}, d) == "" {
+		t.Error("persetujuan candle lama dipakai untuk candle baru")
+	}
+}
+
+func TestUnlearnedCoinIsHeldButNeverBought(t *testing.T) {
+	a := &fakeAgent{enter: true, stay: true}
+	r := consentRig(t, a)
+	r.step(1_000_000)
+	r.wantPosition(true)
+	// Seperti koin yang dibeli pemindai sebelum aturan ini berlaku.
+	r.e.cfg.Pairs, r.e.cfg.Candidates = nil, func() []string { return []string{pair} }
+	r.step(949_000)
+	r.wantTrade(risk.StopLoss)
+	r.nextCandle()
+	r.now = r.now.Add(time.Hour)
+	r.step(1_000_000)
+	r.wantPosition(false)
+	if s := r.status(); s.Note != "koin ini belum dipelajari agen" {
+		t.Errorf("%+v", s)
 	}
 }

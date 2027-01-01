@@ -1,7 +1,79 @@
 # Hasil percobaan penguatan agen
 
-Semua percobaan berjalan offline dan tidak mengubah bot. Alatnya `prediction_service/lab.py`; alasan dan rumus tiap
-ide ada di [RL_RESEARCH.md](RL_RESEARCH.md).
+Semua percobaan berjalan offline dan tidak mengubah bot. Alatnya `prediction_service/lab.py` dan `forecast_lab.py`; alasan
+dan rumus tiap ide ada di [RL_RESEARCH.md](RL_RESEARCH.md).
+
+**Ringkasan: 14 ide untuk agen dan 2 model perkiraan diuji, tidak ada yang dipasang.** VIX paling dekat dan menjadi kandidat
+utama pada uji berjalan 2027.
+
+## Kondisi pasar sebagai fitur agen
+
+Cara uji dan syarat lolosnya sama dengan [enam ide pertama](#1-januari-2027-enam-ide-tidak-ada-yang-lolos). Nilai luar hanya
+dipakai setelah benar-benar terbit. Rata-rata 6 ulangan:
+
+| Fitur tambahan | Sharpe 2021-22 | Drawdown 2021-22 | Sharpe 2023-24 | Drawdown 2023-24 | Hasil 2023-24 | Menang | Lolos |
+|---|---|---|---|---|---|---|---|
+| e0, tanpa tambahan | 0,69 | 26,2% | 1,32 | 17,2% | +80,8% | | |
+| vix: indeks ketakutan saham AS | 0,99 | 15,0% | 1,49 | 10,0% | +43,9% | 5/6 | **ya** |
+| tetangga: Bitcoin dan koin lain | 0,97 | 20,4% | 1,54 | 19,2% | +106,6% | 5/6 | tidak |
+| premi: harga Indodax dibanding dunia | 0,81 | 17,1% | 1,44 | 13,3% | +72,3% | 3/6 | tidak |
+| funding: biaya posisi berjangka Bitcoin | 0,68 | 22,3% | 1,39 | 12,4% | +56,1% | 4/6 | tidak |
+| takut: indeks fear and greed | 1,05 | 17,7% | 1,25 | 22,6% | +86,5% | 1/6 | tidak |
+| nasdaq | 1,25 | 15,7% | 1,03 | 17,6% | +45,4% | 1/6 | tidak |
+| euro: kurs EUR/USD | 0,02 | 21,6% | 1,61 | 18,7% | +97,3% | 6/6 | tidak |
+| ramal: perkiraan peluang sebagai fitur | 0,35 | 24,7% | 1,15 | 20,3% | +65,4% | 1/6 | tidak |
+| *strategi tren* | *1,53* | *9,7%* | *1,38* | *12,2%* | *+59,1%* | | |
+
+`euro` menang 6 dari 6 di satu periode dan hampir nol di periode lain. Itulah alasan kedua periode wajib lolos.
+
+### Ujian kedua untuk VIX
+
+Dari 14 ide, satu bisa lolos karena kebetulan. Karena itu dua syarat tambahan di-commit sebelum dijalankan:
+
+| Ujian | Hasil | Lolos |
+|---|---|---|
+| Syarat yang sama dengan bilangan acak baru (6-11) | Sharpe 0,64 menjadi 0,72 dan 1,28 menjadi 1,52; menang 6/6 | ya |
+| Mengungguli ketiga VIX palsu, yaitu VIX yang tanggalnya digeser | asli 0,97 dan 1,48; palsu 0,86 dan 1,23; 0,86 dan 1,40; **0,71 dan 1,79** | **tidak** |
+
+Satu VIX palsu sedikit lebih baik dari yang asli. Jadi belum terbukti bahwa informasi VIX yang membantu; bisa saja cukup
+karena ada fitur lambat yang membuat agen lebih jarang membeli. VIX tidak dipasang.
+
+## LightGBM dibanding jaringan peluang
+
+Keduanya maju minggu demi minggu dengan jalur yang sama, 3 ulangan. *Kemampuan* adalah persen lebih baik dari menebak
+rata-rata. Syarat mengganti: kemampuan rata-rata 4 jam, 1 hari, dan 7 hari naik minimal 0,5 poin dan arah tidak turun, di
+kedua periode.
+
+| Jangka | Periode | Jaringan sekarang | LightGBM | LightGBM + data dunia |
+|---|---|---|---|---|
+| 4 jam | 2021-22 | 5,0%, arah 0,519 | 5,4%, arah 0,541 | 4,6%, arah 0,530 |
+| 4 jam | 2023-24 | 7,5%, arah 0,520 | 7,8%, arah 0,545 | 7,4%, arah 0,543 |
+| 1 hari | 2021-22 | 0,6%, arah 0,526 | 0,7%, arah 0,533 | 0,2%, arah 0,534 |
+| 1 hari | 2023-24 | 2,0%, arah 0,519 | 2,1%, arah 0,519 | 1,3%, arah 0,515 |
+| 7 hari | 2021-22 | -0,4%, arah 0,532 | -0,4%, arah 0,540 | -0,8%, arah 0,501 |
+| 7 hari | 2023-24 | -0,8%, arah 0,464 | -0,7%, arah 0,460 | -0,8%, arah 0,482 |
+
+LightGBM sedikit lebih baik untuk 4 jam, tetapi kenaikannya di bawah syarat. Perkiraan 7 dan 30 hari tetap tidak berguna
+dengan model apa pun. Model yang lebih besar (LSTM, TFT, N-BEATS) tidak dicoba: model GRU yang sudah ada tidak bisa
+memperkirakan arah, dan server hanya punya satu inti CPU.
+
+## Jeda setelah rugi
+
+`MAX_LOSS_STREAK=4` dan `MAX_DRAWDOWN_PERCENT=15` dengan jeda 7 hari, diuji pada strategi tren dengan saldo Rp101.252 dan
+Rp1.000.000 di kedua periode. Hasil dan drawdown hampir tidak berubah (paling banyak satu transaksi berbeda), karena strategi
+tren jarang membeli. Batas ini pengaman untuk keadaan yang belum pernah terjadi, bukan penambah untung.
+
+## Uji berjalan 2027
+
+Kodenya dikunci pada 1 Januari 2027, jadi candle sesudahnya adalah ujian yang benar-benar bersih. Jalankan kapan saja setelah
+pertengahan Januari 2027; makin lama makin berarti:
+
+```bash
+make maju
+```
+
+Yang dibandingkan: agen sekarang, `yakin`, `jera`, `vix`, `tetangga`, dan strategi tren. Kandidat utamanya `vix`. Sebelum sekitar
+enam bulan hasilnya belum bisa dipakai memutuskan apa pun.
 
 ## 1 Januari 2027: enam ide, tidak ada yang lolos
 
@@ -65,7 +137,7 @@ Dengan belajar awal sampai akhir 2022 dan dinilai di 2023-2024 saja, 6 ulangan. 
 | gerak tidak biasa lebih sering dipelajari | 1,36 | 20,8% | 0/6 |
 | Nasdaq, VIX, EUR/USD, indeks fear and greed | 1,09 | 12,3% | 0/6 |
 
-Tidak ada yang lolos. Keadaan koin lain paling mendekati dan belum diuji di 2021-2022.
+Tidak ada yang lolos.
 
 ## Batasan
 
@@ -79,8 +151,9 @@ Tidak ada yang lolos. Keadaan koin lain paling mendekati dan belum diuji di 2021
 ```bash
 make data
 cd prediction_service
-for s in 0 1 2 3 4 5; do for v in e0 stop laju bobot gamma; do echo "$v $s"; done; done \
-  | nice xargs -P 10 -L 1 sh -c '.venv/bin/python lab.py run $0 $1 hasil'   # sekitar 20 menit di 16 inti
+.venv/bin/python world.py ../data
+for s in 0 1 2 3 4 5; do for v in e0 stop laju bobot gamma tetangga nasdaq vix euro takut funding premi ramal; do echo "$v $s"; done; done \
+  | nice xargs -P 10 -L 1 sh -c '.venv/bin/python lab.py run $0 $1 hasil'   # sekitar 50 menit di 16 inti
 .venv/bin/python lab.py report hasil
 ```
 

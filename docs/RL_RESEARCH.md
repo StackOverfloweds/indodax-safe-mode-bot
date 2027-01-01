@@ -17,9 +17,10 @@ Jurnal ini membahas penerusan pesan antar perangkat saat jaringan terputus-putus
 | Faktor diskonto menurut pengalaman | `gamma` | Diubah |
 | Epsilon menurun | | Tidak dipakai |
 | Kemacetan mengurangi imbalan | | Jumlah koin dan nilai beli sudah dibatasi bot |
-| Topik hangat (TF-IDF) | | Menunggu arsip berita dengan waktu terbit asli |
+| Topik hangat (TF-IDF) | `berita.py` | Diubah: sumber beragam menaikkan skor. Hanya ditampilkan |
+| Belajar dari tetangga | `tetangga` | Diubah |
 
-`stop`, `yakin`, dan `jera` adalah pengembangan sendiri.
+`stop`, `yakin`, `jera`, `ramal`, dan data dunia adalah pengembangan sendiri.
 
 ## Rumus
 
@@ -44,7 +45,20 @@ akibatnya adalah rugi sampai stop, lalu berada di luar pasar.
 keadaan serupa syarat beli naik sampai 4 kali, koin yang baru rugi dijeda 7 hari, dan empat rugi beruntun memperketat semua
 koin 1,5 kali selama paling lama 30 hari. Catatannya luruh separuh tiap 180 hari.
 
+**`tetangga`**: gerak dan tren Bitcoin, rata-rata pasar, porsi koin di atas rata-rata 200 hari, dan kekuatan koin ini dibanding
+rata-rata.
+
+**Data dunia** (`world.py`): `nasdaq`, `vix`, `euro` dari FRED; `takut` dari alternative.me; `funding` dan harga untuk `premi` dari
+arsip resmi Binance. Jeda terbit: Nasdaq dan VIX 2 hari, EUR/USD 8 hari, fear and greed 1 hari.
+
+**Skor berita**: `0,3 lonjakan + 0,3 sumber + 0,15 kebaruan + 0,25 kaitan`. Lonjakan memakai kuadrat frekuensi kata dikali log
+kebalikan jumlah hari yang memuatnya. Jurnal menurunkan skor bila kejadiannya tersebar; untuk berita dibalik, karena banyak
+sumber bebas justru menguatkan. Bobotnya dipilih dengan akal sehat, belum diuji terhadap harga.
+
 ## Yang sengaja tidak dilakukan
+
+- **Memasukkan berita ke agen atau model.** Belum ada arsip dengan waktu pertama terlihat. `berita.py` mulai mengumpulkannya;
+  `python berita.py dampak` menilai hubungannya dengan harga setelah ada minimal 30 kejadian per koin dan jenis.
 
 - **Membeli secara acak untuk mencoba-coba.** Akibat kedua tindakan sudah diketahui dari riwayat, jadi tidak ada yang
   dipelajari dari tindakan acak.

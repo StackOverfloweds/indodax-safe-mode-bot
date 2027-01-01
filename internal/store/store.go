@@ -71,6 +71,7 @@ func (p *Pair) Busy() bool { return p.Position != nil || p.Exit != nil || len(p.
 
 type State struct {
 	Day   risk.Day         `json:"day"`
+	Guard risk.Guard       `json:"guard"`
 	Pairs map[string]*Pair `json:"pairs"`
 }
 

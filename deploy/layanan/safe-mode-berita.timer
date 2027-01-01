@@ -1,0 +1,10 @@
+[Unit]
+Description=Pengumpul berita tiap 30 menit
+
+[Timer]
+OnBootSec=5min
+OnCalendar=*:12,42
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

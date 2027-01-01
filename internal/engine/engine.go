@@ -540,10 +540,14 @@ func (e *Engine) enter(ctx context.Context, pair string, rules exchange.Rules, i
 		return skip("pembelian dijeda")
 	case e.cfg.Policy.Halted(e.st.Day):
 		return skip("batas rugi harian tercapai")
+	case e.cfg.Policy.Resting(e.st.Guard, e.now()):
+		return skip("jeda setelah rugi")
 	case !rules.Tradable:
 		return skip("pasar dihentikan bursa")
 	case !e.cfg.Policy.CooledDown(e.now(), p.LastBuy, p.LastSell):
 		return skip("cooldown")
+	case e.cfg.Policy.Wide(m.ticker):
+		return skip("selisih harga beli dan jual terlalu lebar")
 	}
 	equity := e.equity(idr.Total())
 	slots := e.cfg.Policy.Slots(equity)
@@ -659,7 +663,7 @@ func (e *Engine) addFill(pair string, o store.EntryOrder, qty, paid, fee float64
 // Order baru dihapus dari state setelah bursa memastikan statusnya.
 func (e *Engine) cancelStale(ctx context.Context, pair string) error {
 	p := e.st.Pairs[pair]
-	all := e.mem[pair].signal.Action == strategy.Sell || e.cfg.Watch || e.db.Paused() || e.cfg.Policy.Halted(e.st.Day)
+	all := e.mem[pair].signal.Action == strategy.Sell || e.cfg.Watch || e.db.Paused() || e.cfg.Policy.Halted(e.st.Day) || e.cfg.Policy.Resting(e.st.Guard, e.now())
 	return e.cancelEntries(ctx, pair, func(o store.EntryOrder) bool {
 		return all || e.now().Sub(o.CreatedAt) >= e.cfg.Policy.EntryTTL
 	}, p.Entries)
@@ -814,6 +818,8 @@ func (e *Engine) syncExit(ctx context.Context, pair string, rules exchange.Rules
 			return fmt.Errorf("mencatat trade: %w", err)
 		}
 		e.st.Day.Realized += t.PnL
+		rested := e.cfg.Policy.Resting(e.st.Guard, e.now())
+		e.st.Guard = e.cfg.Policy.Record(e.st.Guard, t.PnL, e.st.Day.StartEquity, share == 1, e.now())
 		e.moved = true
 		e.trace("order", pair, "Terjual %s senilai Rp%s", amount(sold), price(sold*t.Exit))
 		if share == 1 {
@@ -824,6 +830,9 @@ func (e *Engine) syncExit(ctx context.Context, pair string, rules exchange.Rules
 		e.say("sell", pair, "%s: terjual %s @ Rp%s (%s). Hasil Rp%s (%+.2f%%)", pair, amount(sold), price(t.Exit), t.Reason, price(t.PnL), t.PnLPct)
 		if e.cfg.Policy.Halted(e.st.Day) {
 			e.say("warn", "", "Batas rugi harian tercapai; pembelian baru berhenti sampai besok")
+		}
+		if !rested && e.cfg.Policy.Resting(e.st.Guard, e.now()) {
+			e.say("warn", "", "Batas rugi beruntun atau drawdown tercapai; pembelian baru dijeda %.0f jam", e.cfg.Policy.LossPause.Hours())
 		}
 	}
 	p.Exit, p.LastSell = nil, e.now()

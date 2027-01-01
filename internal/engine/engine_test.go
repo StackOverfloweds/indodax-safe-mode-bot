@@ -960,3 +960,68 @@ func TestOnlyMoneyAtRiskIsUrgent(t *testing.T) {
 		t.Errorf("%v", got)
 	}
 }
+
+func TestLossStreakPausesBuyingAndSurvivesRestart(t *testing.T) {
+	r := newRig(t)
+	limit := func() {
+		r.e.cfg.Policy.MaxDailyLossPct = 0
+		r.e.cfg.Policy.MaxLossStreak, r.e.cfg.Policy.LossPause = 2, 48*time.Hour
+	}
+	limit()
+	lose := func() {
+		t.Helper()
+		r.action = strategy.Buy
+		r.nextCandle()
+		r.step(1_000_000)
+		r.wantPosition(true)
+		r.action = strategy.Wait
+		r.now = r.now.Add(time.Hour)
+		r.step(945_000)
+		r.wantPosition(false)
+		r.now = r.now.Add(time.Hour)
+	}
+	lose()
+	lose()
+	r.restart()
+	limit()
+	r.action = strategy.Buy
+	r.nextCandle()
+	r.step(1_000_000)
+	if r.wantPosition(false); r.status().Note != "jeda setelah rugi" {
+		t.Errorf("catatan: %q", r.status().Note)
+	}
+	r.now = r.now.Add(48 * time.Hour)
+	r.step(1_000_000)
+	r.wantPosition(true)
+}
+
+func TestRestKeepsStopLossAndCancelsEntries(t *testing.T) {
+	r := newRig(t)
+	r.e.cfg.Policy.MaxLossStreak = 1
+	r.buy()
+	r.e.st.Guard.Until = r.now.Add(time.Hour)
+	r.step(940_000)
+	r.wantPosition(false)
+
+	r = newRig(t)
+	r.e.cfg.Policy.MaxLossStreak = 1
+	r.ex.rest = true
+	r.step(1_000_000)
+	r.e.st.Guard.Until = r.now.Add(time.Hour)
+	r.step(1_000_000)
+	if open, _ := r.ex.OpenOrders(context.Background(), pair); len(open) != 0 {
+		t.Errorf("%d limit buy masih terbuka selama jeda", len(open))
+	}
+}
+
+func TestWideSpreadIsNotBought(t *testing.T) {
+	r := newRig(t)
+	r.e.cfg.Policy.MaxSpreadPct = 0.00001
+	r.step(1_000_000)
+	if r.wantPosition(false); r.status().Note != "selisih harga beli dan jual terlalu lebar" {
+		t.Errorf("catatan: %q", r.status().Note)
+	}
+	r.e.cfg.Policy.MaxSpreadPct = 1
+	r.step(1_000_000)
+	r.wantPosition(true)
+}

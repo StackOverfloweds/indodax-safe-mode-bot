@@ -48,6 +48,10 @@ type Config struct {
 	StopATR        float64 // jarak stop dalam kelipatan ATR
 	RiskPct        float64 // persen jatah modal yang hilang bila stop kena
 	MaxDailyLoss   float64 // persen dari modal, 0 = nonaktif
+	MaxLossStreak  int     // rugi beruntun sebelum pembelian dijeda, 0 = nonaktif
+	MaxDrawdown    float64 // persen modal yang hilang dari puncak hasil trading, 0 = nonaktif
+	LossPause      time.Duration
+	MaxSpread      float64 // persen, 0 = nonaktif
 	Modal          float64 // jatah IDR per pair, 0 = ekuitas dibagi rata
 	MaxPositionPct float64 // persen modal yang boleh dipakai per entry
 	MinModal       float64 // nilai beli terkecil
@@ -138,6 +142,10 @@ func FromEnv(getenv func(string) string) (*Config, error) {
 		StopATR:        r.float("STOP_ATR", 5),
 		RiskPct:        r.float("RISK_PER_TRADE_PERCENT", 4),
 		MaxDailyLoss:   r.float("MAX_DAILY_LOSS_PERCENT", 5),
+		MaxLossStreak:  r.integer("MAX_LOSS_STREAK", 0),
+		MaxDrawdown:    r.float("MAX_DRAWDOWN_PERCENT", 0),
+		LossPause:      time.Duration(r.integer("LOSS_PAUSE_HOURS", 168)) * time.Hour,
+		MaxSpread:      r.float("MAX_SPREAD_PERCENT", 0),
 		Modal:          r.float("MODAL_IDR", 0),
 		MaxPositionPct: r.float("MAX_POSITION_PERCENT", 100),
 		MinModal:       r.float("MIN_MODAL", 50000),
@@ -246,6 +254,12 @@ func (r *reader) check(c *Config) {
 	}
 	if c.MaxDailyLoss < 0 || c.MaxDailyLoss > 100 {
 		r.fail("MAX_DAILY_LOSS_PERCENT harus 0 sampai 100")
+	}
+	if c.MaxLossStreak < 0 || c.MaxDrawdown < 0 || c.MaxDrawdown > 100 || c.MaxSpread < 0 {
+		r.fail("MAX_LOSS_STREAK, MAX_DRAWDOWN_PERCENT (0 sampai 100), dan MAX_SPREAD_PERCENT tidak boleh negatif (0 = nonaktif)")
+	}
+	if h := c.LossPause.Hours(); h < 1 || h > 24*90 {
+		r.fail("LOSS_PAUSE_HOURS harus 1 sampai 2160")
 	}
 	if c.MaxPositionPct <= 0 || c.MaxPositionPct > 100 {
 		r.fail("MAX_POSITION_PERCENT harus di atas 0 dan maksimal 100")
